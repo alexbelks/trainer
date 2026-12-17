@@ -16,6 +16,7 @@ const els = {
 };
 
 const symbols = { add: "+", multiply: "×", divide: "÷" };
+const MAX_RANGE_VALUE = 1_000_000;
 const saved = JSON.parse(localStorage.getItem("math-trainer-stats") || "null");
 let stats = saved || { correct: 0, streak: 0, total: 0 };
 let current = null;
@@ -26,8 +27,8 @@ const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + mi
 function getRange() {
   const rawMin = Number.parseInt(els.min.value, 10) || 1;
   const rawMax = Number.parseInt(els.max.value, 10) || 10;
-  const min = Math.max(1, Math.min(rawMin, rawMax));
-  const max = Math.min(100, Math.max(rawMin, rawMax, min + 1));
+  const min = Math.min(MAX_RANGE_VALUE, Math.max(1, Math.min(rawMin, rawMax)));
+  const max = Math.min(MAX_RANGE_VALUE, Math.max(rawMin, rawMax, min + 1));
   els.min.value = min;
   els.max.value = max;
   return { min, max };
