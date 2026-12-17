@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#6750a4" />
+    <meta
+      name="description"
+      content="Простой офлайн-тренажёр сложения, умножения и деления"
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+    <title>Считай!</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Математический тренажёр</p>
+          <h1>Считай!</h1>
+        </div>
+        <button id="settings-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="settings">
+          Настройки
+        </button>
+      </header>
+
+      <section id="settings" class="settings" hidden>
+        <fieldset>
+          <legend>Действия</legend>
+          <label><input type="checkbox" name="operation" value="add" checked /> Сложение</label>
+          <label><input type="checkbox" name="operation" value="multiply" checked /> Умножение</label>
+          <label><input type="checkbox" name="operation" value="divide" checked /> Деление</label>
+        </fieldset>
+
+        <div class="range-settings">
+          <label>
+            От
+            <input id="range-min" type="number" min="1" max="100" value="1" inputmode="numeric" />
+          </label>
+          <label>
+            До
+            <input id="range-max" type="number" min="2" max="100" value="10" inputmode="numeric" />
+          </label>
+        </div>
+        <p class="settings-note">В делении ответы всегда целые, без остатка.</p>
+      </section>
+
+      <section class="game-card" aria-labelledby="problem-label">
+        <p id="problem-label" class="problem-label">Реши пример</p>
+        <div id="problem" class="problem" aria-live="polite">2 + 2</div>
+
+        <form id="answer-form" autocomplete="off">
+          <label class="answer-label" for="answer">Твой ответ</label>
+          <div class="answer-row">
+            <input
+              id="answer"
+              type="number"
+              inputmode="numeric"
+              enterkeyhint="done"
+              required
+              autofocus
+              aria-describedby="feedback"
+            />
+            <button class="primary-button" type="submit">Проверить</button>
+          </div>
+        </form>
+
+        <p id="feedback" class="feedback" aria-live="assertive">&nbsp;</p>
+        <button id="next-button" class="secondary-button" type="button" hidden>Следующий пример</button>
+      </section>
+
+      <section class="stats" aria-label="Статистика">
+        <div><strong id="correct-count">0</strong><span>верно</span></div>
+        <div><strong id="streak-count">0</strong><span>серия</span></div>
+        <div><strong id="total-count">0</strong><span>всего</span></div>
+      </section>
+
+      <button id="reset-stats" class="text-button" type="button">Сбросить статистику</button>
+    </main>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
