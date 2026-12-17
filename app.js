@@ -5,10 +5,8 @@ const els = {
   min: document.querySelector("#range-min"),
   max: document.querySelector("#range-max"),
   problem: document.querySelector("#problem"),
-  form: document.querySelector("#answer-form"),
   answer: document.querySelector("#answer"),
   feedback: document.querySelector("#feedback"),
-  next: document.querySelector("#next-button"),
   correct: document.querySelector("#correct-count"),
   streak: document.querySelector("#streak-count"),
   total: document.querySelector("#total-count"),
@@ -21,6 +19,7 @@ const saved = JSON.parse(localStorage.getItem("math-trainer-stats") || "null");
 let stats = saved || { correct: 0, streak: 0, total: 0 };
 let current = null;
 let answered = false;
+let nextProblemTimer = null;
 
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
@@ -42,6 +41,8 @@ function getOperations() {
 }
 
 function createProblem() {
+  window.clearTimeout(nextProblemTimer);
+  nextProblemTimer = null;
   const { min, max } = getRange();
   const operations = getOperations();
   const operation = operations[randomInt(0, operations.length - 1)];
@@ -64,10 +65,8 @@ function createProblem() {
   els.problem.textContent = `${left} ${symbols[operation]} ${right}`;
   els.answer.value = "";
   els.answer.disabled = false;
-  els.form.querySelector("button").disabled = false;
   els.feedback.textContent = "\u00a0";
   els.feedback.className = "feedback";
-  els.next.hidden = true;
   els.answer.focus();
 }
 
@@ -78,8 +77,7 @@ function renderStats() {
   localStorage.setItem("math-trainer-stats", JSON.stringify(stats));
 }
 
-function checkAnswer(event) {
-  event.preventDefault();
+function checkAnswer() {
   if (answered) return;
   const value = Number(els.answer.value);
   if (!Number.isFinite(value)) return;
@@ -98,14 +96,19 @@ function checkAnswer(event) {
   }
 
   els.answer.disabled = true;
-  els.form.querySelector("button").disabled = true;
-  els.next.hidden = false;
-  els.next.focus();
   renderStats();
+  nextProblemTimer = window.setTimeout(createProblem, 1000);
 }
 
-els.form.addEventListener("submit", checkAnswer);
-els.next.addEventListener("click", createProblem);
+els.answer.addEventListener("input", () => {
+  const typedDigits = els.answer.value.replace(/\D/g, "").length;
+  const expectedDigits = String(current.result).length;
+  if (typedDigits >= expectedDigits) checkAnswer();
+});
+
+document.addEventListener("pointerdown", () => {
+  if (answered) createProblem();
+});
 els.settingsToggle.addEventListener("click", () => {
   const open = els.settings.hidden;
   els.settings.hidden = !open;

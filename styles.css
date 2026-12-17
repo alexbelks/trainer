@@ -46,13 +46,13 @@ button { cursor: pointer; }
 
 h1 { margin: 0; font-size: clamp(2rem, 8vw, 3.25rem); line-height: 1; }
 
-.icon-button, .secondary-button, .text-button {
+.icon-button, .text-button {
   border: 0;
   color: #544081;
   font-weight: 700;
 }
 
-.icon-button, .secondary-button {
+.icon-button {
   min-height: 44px;
   padding: 10px 16px;
   border-radius: 14px;
@@ -114,20 +114,10 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   outline: none;
 }
 .answer-row input:focus { border-color: #6750a4; box-shadow: 0 0 0 4px rgba(103, 80, 164, .12); }
-.primary-button {
-  min-height: 54px;
-  padding: 10px 22px;
-  border: 0;
-  border-radius: 15px;
-  background: #6750a4;
-  color: #fff;
-  font-weight: 750;
-}
-.primary-button:hover { background: #59428f; }
+.answer-hint { margin: 8px 0 0; color: #7a7482; font-size: .9rem; text-align: left; }
 .feedback { min-height: 24px; margin: 18px 0 0; font-weight: 750; }
 .feedback.correct { color: #18764b; }
 .feedback.incorrect { color: #b3261e; }
-.secondary-button { margin-top: 12px; }
 
 .stats {
   display: grid;
@@ -153,7 +143,6 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   .eyebrow { font-size: .74rem; }
   .icon-button { padding-inline: 12px; }
   .answer-row { flex-direction: column; }
-  .primary-button { width: 100%; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -50,7 +50,7 @@
         <p id="problem-label" class="problem-label">Реши пример</p>
         <div id="problem" class="problem" aria-live="polite">2 + 2</div>
 
-        <form id="answer-form" autocomplete="off">
+        <div class="answer-box">
           <label class="answer-label" for="answer">Твой ответ</label>
           <div class="answer-row">
             <input
@@ -62,12 +62,11 @@
               autofocus
               aria-describedby="feedback"
             />
-            <button class="primary-button" type="submit">Проверить</button>
           </div>
-        </form>
+          <p class="answer-hint">Ответ проверится автоматически</p>
+        </div>
 
         <p id="feedback" class="feedback" aria-live="assertive">&nbsp;</p>
-        <button id="next-button" class="secondary-button" type="button" hidden>Следующий пример</button>
       </section>
 
       <section class="stats" aria-label="Статистика">
