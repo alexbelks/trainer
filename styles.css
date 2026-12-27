@@ -204,6 +204,30 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   line-height: 1.1;
 }
 .word-rank { text-align: center; }
+.word-input-form { display: grid; gap: 10px; margin-top: 22px; text-align: left; }
+.word-input-form[hidden] { display: none; }
+.word-input-form input {
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 16px;
+  border: 2px solid #d5cbea;
+  border-radius: 15px;
+  background: #fff;
+  font-size: 1.4rem;
+  font-weight: 750;
+  text-align: center;
+  outline: none;
+}
+.word-input-form input:focus { border-color: #6750a4; box-shadow: 0 0 0 4px rgba(103, 80, 164, .12); }
+.word-dont-know {
+  justify-self: center;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: #b3261e;
+  font-weight: 700;
+}
 .reveal-button {
   min-height: 48px;
   margin-top: 22px;
@@ -230,6 +254,9 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .word-grades button span,
 .word-grades button small { display: block; }
 .word-grades button small { margin-top: 3px; color: #76659d; font-size: .75rem; font-weight: 650; }
+.word-grades button.selected { background: #6750a4; color: #fff; }
+.word-grades button.selected small { color: #eee8ff; }
+.word-next { margin-top: 0; }
 
 .stats {
   display: grid;

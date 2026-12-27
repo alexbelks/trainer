@@ -64,6 +64,14 @@
               <option value="russian-first">Русский перевод</option>
             </select>
           </label>
+          <label class="select-setting">
+            Способ ответа
+            <select id="word-answer-mode">
+              <option value="russian-input" selected>Вводить английское для русского</option>
+              <option value="always-input">Всегда вводить ответ</option>
+              <option value="cards">Только карточки</option>
+            </select>
+          </label>
           <p class="settings-note">Новые слова идут от самых употребительных к более редким.</p>
         </div>
 
@@ -150,6 +158,19 @@
         <p id="word-card-label" class="problem-label">Карточка</p>
         <div id="word-prompt" class="word-prompt" aria-live="polite">Загрузка…</div>
         <p id="word-rank" class="answer-hint word-rank">&nbsp;</p>
+        <form id="word-input-form" class="word-input-form" hidden>
+          <label class="answer-label" for="word-input">Напиши перевод</label>
+          <input
+            id="word-input"
+            type="text"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="done"
+          />
+          <p class="answer-hint">Правильный ответ примется автоматически. Ошибочный проверь клавишей Enter.</p>
+          <button id="word-dont-know" class="word-dont-know" type="button">Не помню</button>
+        </form>
         <button id="word-reveal" class="reveal-button" type="button">Показать ответ</button>
         <div id="word-answer-panel" class="word-answer-panel" hidden>
           <div id="word-answer" class="word-answer" aria-live="polite"></div>
@@ -159,6 +180,7 @@
             <button type="button" data-quality="0.75"><span>Помню</span><small data-grade-interval></small></button>
             <button type="button" data-quality="1"><span>Легко</span><small data-grade-interval></small></button>
           </div>
+          <button id="word-next" class="reveal-button word-next" type="button" hidden>Следующая карточка</button>
         </div>
         <p id="word-feedback" class="feedback" aria-live="polite">&nbsp;</p>
       </section>

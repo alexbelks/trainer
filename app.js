@@ -6,14 +6,19 @@ const els = {
   mathSettings: document.querySelector("#math-settings"),
   wordSettings: document.querySelector("#word-settings"),
   wordDirection: document.querySelector("#word-direction"),
+  wordAnswerMode: document.querySelector("#word-answer-mode"),
   mathCard: document.querySelector("#math-card"),
   wordCard: document.querySelector("#word-card"),
   wordPrompt: document.querySelector("#word-prompt"),
   wordRank: document.querySelector("#word-rank"),
+  wordInputForm: document.querySelector("#word-input-form"),
+  wordInput: document.querySelector("#word-input"),
+  wordDontKnow: document.querySelector("#word-dont-know"),
   wordReveal: document.querySelector("#word-reveal"),
   wordAnswerPanel: document.querySelector("#word-answer-panel"),
   wordAnswer: document.querySelector("#word-answer"),
   wordFeedback: document.querySelector("#word-feedback"),
+  wordNext: document.querySelector("#word-next"),
   wordGrades: [...document.querySelectorAll("[data-quality]")],
   operations: [...document.querySelectorAll('input[name="operation"]')],
   min: document.querySelector("#range-min"),
@@ -48,6 +53,7 @@ const MAX_BUCKET_SAMPLES = 50;
 const SRS_STORAGE_KEY = "math-trainer-srs-v1";
 const ACTIVE_DECK_STORAGE_KEY = "trainer-active-deck";
 const WORD_DIRECTION_STORAGE_KEY = "trainer-word-direction";
+const WORD_ANSWER_MODE_STORAGE_KEY = "trainer-word-answer-mode";
 const DECK_NAMES = { math: "Математика", "english-frequency": "Английские слова" };
 const WORD_DECK_ID = "english-frequency";
 
@@ -130,9 +136,14 @@ let activeDeckId = localStorage.getItem(ACTIVE_DECK_STORAGE_KEY) === WORD_DECK_I
 let wordDirection = ["both", "english-first", "russian-first"].includes(localStorage.getItem(WORD_DIRECTION_STORAGE_KEY))
   ? localStorage.getItem(WORD_DIRECTION_STORAGE_KEY)
   : "both";
+let wordAnswerMode = ["russian-input", "always-input", "cards"].includes(localStorage.getItem(WORD_ANSWER_MODE_STORAGE_KEY))
+  ? localStorage.getItem(WORD_ANSWER_MODE_STORAGE_KEY)
+  : "russian-input";
 let wordDeck = null;
 let currentWord = null;
 let currentWordDirection = "english-first";
+let pendingWordQuality = null;
+let pendingWordCorrect = false;
 let current = null;
 let answered = false;
 let nextProblemTimer = null;
@@ -163,6 +174,38 @@ function formatInterval(milliseconds) {
   if (days < 60) return `${Math.round(days)} дн`;
   if (days < 730) return `${Math.round(days / 30)} мес`;
   return `${(days / 365).toFixed(days < 3650 ? 1 : 0)} г`;
+}
+
+function normalizeWordAnswer(value) {
+  return String(value)
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/[’`]/g, "'")
+    .replace(/\s+/g, " ");
+}
+
+function editDistance(left, right) {
+  const a = [...left];
+  const b = [...right];
+  const row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const old = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+      previous = old;
+    }
+  }
+  return row[b.length];
+}
+
+function wordLengthBucket(length) {
+  if (length <= 4) return "1-4";
+  if (length <= 7) return "5-7";
+  if (length <= 11) return "8-11";
+  return "12+";
 }
 
 function getRange() {
@@ -305,13 +348,92 @@ function pickWordCard() {
     || currentWord;
 }
 
+function shouldTypeWordAnswer() {
+  if (wordAnswerMode === "cards") return false;
+  return wordAnswerMode === "always-input" || currentWordDirection === "russian-first";
+}
+
+function expectedWordAnswers() {
+  if (!currentWord) return [];
+  const answers = currentWordDirection === "russian-first"
+    ? [currentWord.word]
+    : currentWord.translations;
+  return [...new Set(answers.map(normalizeWordAnswer).filter(Boolean))];
+}
+
+function wordTimingKey(answerLength) {
+  const direction = currentWordDirection === "russian-first" ? "english" : "russian";
+  return `word-input:${direction}:${wordLengthBucket(answerLength)}`;
+}
+
+function automaticWordQuality(responseTime, answerLength) {
+  const key = wordTimingKey(answerLength);
+  const samples = srsData.timing[key] || [];
+  const baseline = samples.length >= 10 ? median(samples) : 1200 + answerLength * 450;
+  let quality = 0.75;
+  if (responseTime <= baseline * 0.75) quality = 1;
+  else if (responseTime > baseline * 1.5) quality = 0.5;
+  srsData.timing[key] = [...samples, Math.round(responseTime)].slice(-MAX_BUCKET_SAMPLES);
+  saveSrsData();
+  return quality;
+}
+
+function qualityLabel(quality) {
+  if (quality <= 0) return "Не помню";
+  if (quality <= 0.5) return "Трудно";
+  if (quality < 1) return "Помню";
+  return "Легко";
+}
+
+function selectPendingWordQuality(quality, correct = quality > 0) {
+  pendingWordQuality = quality;
+  pendingWordCorrect = correct;
+  els.wordGrades.forEach((button) => {
+    button.classList.toggle("selected", Number(button.dataset.quality) === quality);
+  });
+}
+
+function showTypedWordResult(quality, correct, message) {
+  if (answered) return;
+  answered = true;
+  selectPendingWordQuality(quality, correct);
+  els.wordInput.disabled = true;
+  els.wordDontKnow.disabled = true;
+  els.wordAnswerPanel.hidden = false;
+  els.wordNext.hidden = false;
+  els.wordFeedback.textContent = `${message} Оценка: ${qualityLabel(quality)}. Её можно изменить.`;
+  els.wordFeedback.classList.add(correct ? "correct" : "incorrect");
+}
+
+function commitPendingWordGrade() {
+  if (pendingWordQuality === null || !currentWord) return;
+  updateWordSrs(pendingWordQuality);
+  stats.total += 1;
+  if (pendingWordCorrect) {
+    stats.correct += 1;
+    stats.streak += 1;
+  } else {
+    stats.streak = 0;
+  }
+  pendingWordQuality = null;
+  pendingWordCorrect = false;
+  renderStats();
+}
+
 function createWordCard() {
+  commitPendingWordGrade();
   window.clearTimeout(nextProblemTimer);
   nextProblemTimer = null;
   answered = false;
   els.wordFeedback.textContent = "\u00a0";
   els.wordFeedback.className = "feedback";
   els.wordAnswerPanel.hidden = true;
+  els.wordInputForm.hidden = true;
+  els.wordInput.value = "";
+  els.wordInput.disabled = false;
+  els.wordDontKnow.disabled = false;
+  els.wordNext.hidden = true;
+  els.wordGrades.forEach((button) => button.classList.remove("selected"));
   els.wordReveal.hidden = false;
   if (!wordDeck) {
     els.wordPrompt.textContent = "Загрузка…";
@@ -336,6 +458,13 @@ function createWordCard() {
   els.wordRank.textContent = `№ ${currentWord.rank} из ${wordDeck.words.length} · ${isNew ? "новое слово" : "повторение"}`;
   els.wordReveal.disabled = false;
   renderWordGradeIntervals();
+  const useInput = shouldTypeWordAnswer();
+  els.wordInputForm.hidden = !useInput;
+  els.wordReveal.hidden = useInput;
+  if (useInput) {
+    startProblemTimer();
+    els.wordInput.focus();
+  }
 }
 
 function renderWordGradeIntervals() {
@@ -361,6 +490,28 @@ function renderWordGradeIntervals() {
     );
     output.textContent = `через ${formatInterval(newState.due - now)}`;
   });
+}
+
+function checkTypedWordAnswer(force = false) {
+  if (answered || !currentWord || !shouldTypeWordAnswer()) return;
+  const typed = normalizeWordAnswer(els.wordInput.value);
+  if (!typed) return;
+  const expected = expectedWordAnswers();
+  const exact = expected.find((answer) => answer === typed);
+  if (exact) {
+    const quality = automaticWordQuality(getResponseTime(), exact.length);
+    showTypedWordResult(quality, true, "Верно.");
+    return;
+  }
+  if (!force) return;
+  const closest = expected
+    .map((answer) => ({ answer, distance: editDistance(typed, answer) }))
+    .sort((left, right) => left.distance - right.distance)[0];
+  if (closest?.distance === 1 && closest.answer.length >= 4) {
+    showTypedWordResult(0.5, true, "Похоже на небольшую опечатку.");
+  } else {
+    showTypedWordResult(0, false, "Ответ не совпал.");
+  }
 }
 
 function updateWordSrs(quality) {
@@ -399,6 +550,12 @@ function updateWordSrs(quality) {
 }
 
 function gradeWord(quality) {
+  if (pendingWordQuality !== null) {
+    selectPendingWordQuality(quality);
+    els.wordFeedback.textContent = `Оценка изменена: ${qualityLabel(quality)}.`;
+    els.wordFeedback.className = `feedback ${quality > 0 ? "correct" : "incorrect"}`;
+    return;
+  }
   if (answered || els.wordAnswerPanel.hidden) return;
   answered = true;
   updateWordSrs(quality);
@@ -578,6 +735,7 @@ function syncDeckUi() {
   els.mathCard.hidden = isEnglish;
   els.wordCard.hidden = !isEnglish;
   els.wordDirection.value = wordDirection;
+  els.wordAnswerMode.value = wordAnswerMode;
   els.srsKDeckName.textContent = DECK_NAMES[activeDeckId];
   els.deckEyebrow.textContent = isEnglish ? "Тренажёр английских слов" : "Математический тренажёр";
   syncSrsSettingsUi();
@@ -631,7 +789,7 @@ els.answer.addEventListener("input", () => {
 });
 
 document.addEventListener("pointerdown", () => {
-  if (answered) createProblem();
+  if (answered && pendingWordQuality === null) createProblem();
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -651,6 +809,7 @@ els.settingsToggle.addEventListener("click", () => {
 });
 
 els.deckSelect.addEventListener("change", () => {
+  commitPendingWordGrade();
   activeDeckId = els.deckSelect.value === WORD_DECK_ID ? WORD_DECK_ID : "math";
   localStorage.setItem(ACTIVE_DECK_STORAGE_KEY, activeDeckId);
   window.clearTimeout(nextProblemTimer);
@@ -662,6 +821,30 @@ els.deckSelect.addEventListener("change", () => {
 els.wordDirection.addEventListener("change", () => {
   wordDirection = els.wordDirection.value;
   localStorage.setItem(WORD_DIRECTION_STORAGE_KEY, wordDirection);
+  createWordCard();
+});
+
+els.wordAnswerMode.addEventListener("change", () => {
+  wordAnswerMode = ["russian-input", "always-input", "cards"].includes(els.wordAnswerMode.value)
+    ? els.wordAnswerMode.value
+    : "russian-input";
+  localStorage.setItem(WORD_ANSWER_MODE_STORAGE_KEY, wordAnswerMode);
+  createWordCard();
+});
+
+els.wordInput.addEventListener("input", () => checkTypedWordAnswer(false));
+
+els.wordInputForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  checkTypedWordAnswer(true);
+});
+
+els.wordDontKnow.addEventListener("click", () => {
+  showTypedWordResult(0, false, "Ответ открыт.");
+});
+
+els.wordNext.addEventListener("click", () => {
+  commitPendingWordGrade();
   createWordCard();
 });
 
@@ -713,6 +896,8 @@ els.srsReset.addEventListener("click", () => {
 });
 
 els.reset.addEventListener("click", () => {
+  pendingWordQuality = null;
+  pendingWordCorrect = false;
   stats = { correct: 0, streak: 0, total: 0 };
   srsData = createDefaultSrsData();
   localStorage.removeItem("math-trainer-adaptive-v1");
