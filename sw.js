@@ -1,5 +1,5 @@
-const CACHE = "math-trainer-v6";
-const ASSETS = ["./", "./index.html", "./styles.css", "./srs.js", "./app.js", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "math-trainer-v7";
+const ASSETS = ["./", "./index.html", "./styles.css", "./srs.js", "./app.js", "./words.json", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));

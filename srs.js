@@ -22,12 +22,26 @@
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const log2 = (value) => Math.log(value) / LN2;
 
-  function srsStrength(n, logK, pTarget) {
+  function curveBForFirstInterval(minutes, k = START_K) {
+    const intervalDays = Math.max(1 / (24 * 60), Number(minutes) / (24 * 60));
+    return Math.max(1, (SRS_L / intervalDays - 1) * Math.exp(k));
+  }
+
+  function modelParameters(model = {}) {
+    return {
+      curveB: Number.isFinite(model.curveB) ? Math.max(1, model.curveB) : SRS_B,
+      minIntervalDays: Number.isFinite(model.minIntervalMinutes)
+        ? Math.max(1 / (24 * 60), model.minIntervalMinutes / (24 * 60))
+        : DT_MIN_DAYS,
+    };
+  }
+
+  function srsStrength(n, logK, pTarget, curveB = SRS_B) {
     const k = Math.exp(logK);
     const denominator = Math.max(1e-12, log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
     const scale = SRS_L / denominator;
     const exponential = Math.exp(-k * n);
-    return scale / (1 + SRS_B * exponential);
+    return scale / (1 + curveB * exponential);
   }
 
   function probabilityFromHalfLife(elapsedDays, halfLifeDays) {
@@ -68,18 +82,19 @@
     return normalized;
   }
 
-  function applyAnswer(state, rawQuality, settings, logK, now) {
+  function applyAnswer(state, rawQuality, settings, logK, now, model = {}) {
     const st = normalizeState(state, now);
-    const elapsedDays = Math.max(DT_MIN_DAYS, (now - st.last) / DAY);
+    const { curveB, minIntervalDays } = modelParameters(model);
+    const elapsedDays = Math.max(minIntervalDays, (now - st.last) / DAY);
     const pTarget = settings.pTarget;
 
     if (st.n === 0) {
       const firstQuality = 0.75;
       const n = 1;
       const d = 1;
-      const strength = srsStrength(n, logK, firstQuality);
+      const strength = srsStrength(n, logK, firstQuality, curveB);
       const halfLife = strength / d;
-      const intervalDays = Math.max(DT_MIN_DAYS, halfLife * log2(1 / firstQuality));
+      const intervalDays = Math.max(minIntervalDays, halfLife * log2(1 / firstQuality));
       return {
         newState: {
           ...st,
@@ -96,14 +111,14 @@
     }
 
     if (rawQuality <= 1e-4) {
-      const predictedStrength = srsStrength(st.n, logK, pTarget);
+      const predictedStrength = srsStrength(st.n, logK, pTarget, curveB);
       const predictedHalfLife = predictedStrength / Math.max(1e-6, st.d);
       const predictedProbability = probabilityFromHalfLife(elapsedDays, predictedHalfLife);
       const d = predictedProbability < Q_MIN ? 1 : st.d;
       const n = 1;
-      const strength = srsStrength(n, logK, pTarget);
+      const strength = srsStrength(n, logK, pTarget, curveB);
       const halfLife = strength / Math.max(1e-6, d);
-      const intervalDays = Math.max(DT_MIN_DAYS, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
+      const intervalDays = Math.max(minIntervalDays, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
       return {
         newState: {
           ...st,
@@ -120,14 +135,14 @@
       };
     }
 
-    const predictedStrength = srsStrength(st.n, logK, pTarget);
+    const predictedStrength = srsStrength(st.n, logK, pTarget, curveB);
     const predictedHalfLife = predictedStrength / Math.max(1e-6, st.d);
     const predictedProbability = probabilityFromHalfLife(elapsedDays, predictedHalfLife);
 
     if (predictedProbability >= pTarget) {
-      const strength = srsStrength(st.n, logK, pTarget);
+      const strength = srsStrength(st.n, logK, pTarget, curveB);
       const halfLife = strength / Math.max(1e-6, st.d);
-      const intervalDays = Math.max(DT_MIN_DAYS, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
+      const intervalDays = Math.max(minIntervalDays, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
       return {
         newState: {
           ...st,
@@ -145,7 +160,7 @@
     const denominator = Math.max(1e-12, log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
     const scale = SRS_L / denominator;
     const exponential = Math.exp(-k * st.n);
-    const strengthDerivativeK = scale * (SRS_B * st.n * exponential) / Math.pow(1 + SRS_B * exponential, 2);
+    const strengthDerivativeK = scale * (curveB * st.n * exponential) / Math.pow(1 + curveB * exponential, 2);
     const halfLifeDerivativeK = strengthDerivativeK / Math.max(1e-6, st.d);
     const probabilityDerivativeHalfLife = predictedProbability * (elapsedDays * LN2)
       / Math.max(1e-12, predictedHalfLife * predictedHalfLife);
@@ -156,9 +171,9 @@
     const observedDifficulty = predictedStrength * observedForgetting;
     const d = smoothLog(st.d, observedDifficulty, clamp(settings.lambdaStat, 0, 0.999));
     const n = st.n + 1;
-    const strength = srsStrength(n, logK, pTarget);
+    const strength = srsStrength(n, logK, pTarget, curveB);
     const halfLife = strength / Math.max(1e-6, d);
-    const intervalDays = Math.max(DT_MIN_DAYS, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
+    const intervalDays = Math.max(minIntervalDays, halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)));
 
     return {
       newState: {
@@ -175,19 +190,20 @@
     };
   }
 
-  function recalibrateAll(states, logK, settings) {
+  function recalibrateAll(states, logK, settings, model = {}) {
     const lambda = clamp(settings.lambdaStat, 0, 0.999);
+    const { curveB, minIntervalDays } = modelParameters(model);
     for (const key of Object.keys(states)) {
       const state = states[key];
       if (!state) continue;
       if (state.A_last !== undefined && state.n_last !== undefined) {
-        const previousStrength = srsStrength(state.n_last, logK, settings.pTarget);
+        const previousStrength = srsStrength(state.n_last, logK, settings.pTarget, curveB);
         state.d = smoothLog(state.d, previousStrength * state.A_last, lambda);
       }
-      const strength = srsStrength(state.n, logK, settings.pTarget);
+      const strength = srsStrength(state.n, logK, settings.pTarget, curveB);
       const halfLife = strength / Math.max(1e-6, state.d);
       const intervalDays = Math.max(
-        DT_MIN_DAYS,
+        minIntervalDays,
         halfLife * log2(1 / clamp(settings.pTarget, 1e-4, 1 - 1e-4)),
       );
       state.due = state.last + intervalDays * DAY;
@@ -200,14 +216,16 @@
     globalState.logK -= step;
     globalState.gradSum = 0;
     globalState.count = 0;
-    recalibrateAll(states, globalState.logK, settings);
+    recalibrateAll(states, globalState.logK, settings, globalState);
     return true;
   }
 
   globalScope.SRS = Object.freeze({
     DEFAULT_SETTINGS,
+    DEFAULT_B: SRS_B,
     START_K,
     applyAnswer,
+    curveBForFirstInterval,
     defaultState,
     maybeTrainK,
     normalizeState,

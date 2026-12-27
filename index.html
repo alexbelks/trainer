@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#6750a4" />
     <meta
       name="description"
-      content="Простой офлайн-тренажёр сложения, вычитания, умножения и деления"
+      content="Офлайн-тренажёр математики и частотных английских слов"
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -17,8 +17,15 @@
     <main class="app-shell">
       <header class="topbar">
         <div>
-          <p class="eyebrow">Математический тренажёр</p>
+          <p id="deck-eyebrow" class="eyebrow">Математический тренажёр</p>
           <h1>Считай!</h1>
+          <label class="deck-picker">
+            Колода
+            <select id="deck-select">
+              <option value="math">Математика</option>
+              <option value="english-frequency">Английские слова</option>
+            </select>
+          </label>
         </div>
         <button id="settings-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="settings">
           Настройки
@@ -26,25 +33,39 @@
       </header>
 
       <section id="settings" class="settings" hidden>
-        <fieldset>
-          <legend>Действия</legend>
-          <label><input type="checkbox" name="operation" value="add" checked /> Сложение</label>
-          <label><input type="checkbox" name="operation" value="subtract" checked /> Вычитание</label>
-          <label><input type="checkbox" name="operation" value="multiply" checked /> Умножение</label>
-          <label><input type="checkbox" name="operation" value="divide" checked /> Деление</label>
-        </fieldset>
+        <div id="math-settings" class="deck-settings">
+          <fieldset>
+            <legend>Действия</legend>
+            <label><input type="checkbox" name="operation" value="add" checked /> Сложение</label>
+            <label><input type="checkbox" name="operation" value="subtract" checked /> Вычитание</label>
+            <label><input type="checkbox" name="operation" value="multiply" checked /> Умножение</label>
+            <label><input type="checkbox" name="operation" value="divide" checked /> Деление</label>
+          </fieldset>
 
-        <div class="range-settings">
-          <label>
-            От
-            <input id="range-min" type="number" min="1" max="1000000" value="1" inputmode="numeric" />
-          </label>
-          <label>
-            До
-            <input id="range-max" type="number" min="2" max="1000000" value="10" inputmode="numeric" />
-          </label>
+          <div class="range-settings">
+            <label>
+              От
+              <input id="range-min" type="number" min="1" max="1000000" value="1" inputmode="numeric" />
+            </label>
+            <label>
+              До
+              <input id="range-max" type="number" min="2" max="1000000" value="10" inputmode="numeric" />
+            </label>
+          </div>
+          <p class="settings-note">В делении ответы всегда целые, без остатка.</p>
         </div>
-        <p class="settings-note">В делении ответы всегда целые, без остатка.</p>
+
+        <div id="word-settings" class="deck-settings" hidden>
+          <label class="select-setting">
+            Показывать сначала
+            <select id="word-direction">
+              <option value="both" selected>Оба варианта случайно</option>
+              <option value="english-first">Английское слово</option>
+              <option value="russian-first">Русский перевод</option>
+            </select>
+          </label>
+          <p class="settings-note">Новые слова идут от самых употребительных к более редким.</p>
+        </div>
 
         <fieldset class="srs-settings">
           <legend>Интервальное повторение</legend>
@@ -75,7 +96,7 @@
             </label>
             <label class="srs-k-setting">
               <span class="srs-k-heading">
-                <span>k колоды «Математика»</span>
+                <span>k колоды «<span id="srs-k-deck-name">Математика</span>»</span>
                 <output id="srs-k-value" for="srs-k">0.895928</output>
               </span>
               <input id="srs-k" type="range" min="0.1" max="2" step="0.001" value="0.895928" />
@@ -100,7 +121,7 @@
         </fieldset>
       </section>
 
-      <section class="game-card" aria-labelledby="problem-label">
+      <section id="math-card" class="game-card" aria-labelledby="problem-label">
         <p id="problem-label" class="problem-label">Реши пример</p>
         <div id="problem" class="problem" aria-live="polite">2 + 2</div>
 
@@ -121,6 +142,23 @@
         </div>
 
         <p id="feedback" class="feedback" aria-live="assertive">&nbsp;</p>
+      </section>
+
+      <section id="word-card" class="game-card word-card" aria-labelledby="word-card-label" hidden>
+        <p id="word-card-label" class="problem-label">Карточка</p>
+        <div id="word-prompt" class="word-prompt" aria-live="polite">Загрузка…</div>
+        <p id="word-rank" class="answer-hint word-rank">&nbsp;</p>
+        <button id="word-reveal" class="reveal-button" type="button">Показать ответ</button>
+        <div id="word-answer-panel" class="word-answer-panel" hidden>
+          <div id="word-answer" class="word-answer" aria-live="polite"></div>
+          <div class="word-grades" aria-label="Оценить ответ">
+            <button type="button" data-quality="0">Не помню</button>
+            <button type="button" data-quality="0.5">Трудно</button>
+            <button type="button" data-quality="0.75">Помню</button>
+            <button type="button" data-quality="1">Легко</button>
+          </div>
+        </div>
+        <p id="word-feedback" class="feedback" aria-live="polite">&nbsp;</p>
       </section>
 
       <section class="stats" aria-label="Статистика">

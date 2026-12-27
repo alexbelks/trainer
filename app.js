@@ -1,6 +1,20 @@
 const els = {
   settings: document.querySelector("#settings"),
   settingsToggle: document.querySelector("#settings-toggle"),
+  deckSelect: document.querySelector("#deck-select"),
+  deckEyebrow: document.querySelector("#deck-eyebrow"),
+  mathSettings: document.querySelector("#math-settings"),
+  wordSettings: document.querySelector("#word-settings"),
+  wordDirection: document.querySelector("#word-direction"),
+  mathCard: document.querySelector("#math-card"),
+  wordCard: document.querySelector("#word-card"),
+  wordPrompt: document.querySelector("#word-prompt"),
+  wordRank: document.querySelector("#word-rank"),
+  wordReveal: document.querySelector("#word-reveal"),
+  wordAnswerPanel: document.querySelector("#word-answer-panel"),
+  wordAnswer: document.querySelector("#word-answer"),
+  wordFeedback: document.querySelector("#word-feedback"),
+  wordGrades: [...document.querySelectorAll("[data-quality]")],
   operations: [...document.querySelectorAll('input[name="operation"]')],
   min: document.querySelector("#range-min"),
   max: document.querySelector("#range-max"),
@@ -21,6 +35,7 @@ const els = {
   srsK: document.querySelector("#srs-k"),
   srsKValue: document.querySelector("#srs-k-value"),
   srsChart: document.querySelector("#srs-chart"),
+  srsKDeckName: document.querySelector("#srs-k-deck-name"),
   srsTrainK: document.querySelector("#srs-train-k"),
   srsReset: document.querySelector("#srs-reset"),
 };
@@ -30,10 +45,20 @@ const defaultMedianMs = { add: 8000, subtract: 8000, multiply: 10000, divide: 10
 const MAX_RANGE_VALUE = 1_000_000;
 const MAX_BUCKET_SAMPLES = 50;
 const SRS_STORAGE_KEY = "math-trainer-srs-v1";
-const ACTIVE_DECK_ID = "math";
+const ACTIVE_DECK_STORAGE_KEY = "trainer-active-deck";
+const WORD_DIRECTION_STORAGE_KEY = "trainer-word-direction";
+const DECK_NAMES = { math: "Математика", "english-frequency": "Английские слова" };
+const WORD_DECK_ID = "english-frequency";
 
-function createDeckModel() {
-  return { logK: Math.log(SRS.START_K), gradSum: 0, count: 0 };
+function createDeckModel(deckId = "math") {
+  const isEnglish = deckId === WORD_DECK_ID;
+  return {
+    logK: Math.log(SRS.START_K),
+    gradSum: 0,
+    count: 0,
+    curveB: isEnglish ? SRS.curveBForFirstInterval(1, SRS.START_K) : SRS.DEFAULT_B,
+    minIntervalMinutes: isEnglish ? 1 : 10,
+  };
 }
 
 function loadStored(key, fallback) {
@@ -47,7 +72,10 @@ function loadStored(key, fallback) {
 function createDefaultSrsData() {
   return {
     settings: { ...SRS.DEFAULT_SETTINGS },
-    deckModels: { [ACTIVE_DECK_ID]: createDeckModel() },
+    deckModels: {
+      math: createDeckModel("math"),
+      [WORD_DECK_ID]: createDeckModel(WORD_DECK_ID),
+    },
     states: {},
     cards: {},
     timing: {},
@@ -66,7 +94,8 @@ function loadSrsData() {
   const data = {
     settings: { ...defaults.settings, ...(saved.settings || {}) },
     deckModels: saved.deckModels || {
-      [ACTIVE_DECK_ID]: { ...createDeckModel(), ...(saved.global || {}) },
+      math: { ...createDeckModel("math"), ...(saved.global || {}) },
+      [WORD_DECK_ID]: createDeckModel(WORD_DECK_ID),
     },
     states: saved.states || {},
     cards: saved.cards || {},
@@ -79,15 +108,30 @@ function loadSrsData() {
   return data;
 }
 
-function getActiveDeckModel() {
-  if (!srsData.deckModels[ACTIVE_DECK_ID]) {
-    srsData.deckModels[ACTIVE_DECK_ID] = createDeckModel();
-  }
-  return srsData.deckModels[ACTIVE_DECK_ID];
+function getDeckModel(deckId = activeDeckId) {
+  srsData.deckModels[deckId] = {
+    ...createDeckModel(deckId),
+    ...(srsData.deckModels[deckId] || {}),
+  };
+  return srsData.deckModels[deckId];
+}
+
+function getDeckStates(deckId = activeDeckId) {
+  const prefix = deckId === WORD_DECK_ID ? "word:" : "";
+  return Object.fromEntries(Object.entries(srsData.states).filter(([key]) => (
+    prefix ? key.startsWith(prefix) : !key.startsWith("word:")
+  )));
 }
 
 let stats = loadStored("math-trainer-stats", { correct: 0, streak: 0, total: 0 });
 let srsData = loadSrsData();
+let activeDeckId = localStorage.getItem(ACTIVE_DECK_STORAGE_KEY) === WORD_DECK_ID ? WORD_DECK_ID : "math";
+let wordDirection = ["both", "english-first", "russian-first"].includes(localStorage.getItem(WORD_DIRECTION_STORAGE_KEY))
+  ? localStorage.getItem(WORD_DIRECTION_STORAGE_KEY)
+  : "both";
+let wordDeck = null;
+let currentWord = null;
+let currentWordDirection = "english-first";
 let current = null;
 let answered = false;
 let nextProblemTimer = null;
@@ -210,7 +254,7 @@ function getResponseTime() {
   return Math.max(0, now - problemStartedAt - pausedDuration - currentPause);
 }
 
-function createProblem() {
+function createMathProblem() {
   window.clearTimeout(nextProblemTimer);
   nextProblemTimer = null;
   const range = getRange();
@@ -227,6 +271,117 @@ function createProblem() {
   els.feedback.className = "feedback";
   startProblemTimer();
   els.answer.focus();
+}
+
+function wordStateKey(card) {
+  return `word:${card.id}`;
+}
+
+function pickWordCard() {
+  if (!wordDeck?.words?.length) return null;
+  const now = Date.now();
+  const due = wordDeck.words
+    .map((card) => ({ card, state: srsData.states[wordStateKey(card)] }))
+    .filter((item) => item.state?.due <= now && item.card.id !== currentWord?.id)
+    .sort((a, b) => a.state.due - b.state.due);
+  if (due.length) return due[0].card;
+  const nextNew = wordDeck.words.find((card) => !srsData.states[wordStateKey(card)] && card.id !== currentWord?.id);
+  if (nextNew) return nextNew;
+  return wordDeck.words
+    .filter((card) => card.id !== currentWord?.id)
+    .sort((a, b) => srsData.states[wordStateKey(a)].due - srsData.states[wordStateKey(b)].due)[0]
+    || currentWord;
+}
+
+function createWordCard() {
+  window.clearTimeout(nextProblemTimer);
+  nextProblemTimer = null;
+  answered = false;
+  els.wordFeedback.textContent = "\u00a0";
+  els.wordFeedback.className = "feedback";
+  els.wordAnswerPanel.hidden = true;
+  els.wordReveal.hidden = false;
+  if (!wordDeck) {
+    els.wordPrompt.textContent = "Загрузка…";
+    els.wordRank.textContent = "Подготавливаем встроенную колоду";
+    els.wordReveal.disabled = true;
+    return;
+  }
+  currentWord = pickWordCard();
+  if (!currentWord) {
+    els.wordPrompt.textContent = "Нет карточек";
+    els.wordRank.textContent = "";
+    els.wordReveal.disabled = true;
+    return;
+  }
+  currentWordDirection = wordDirection === "both"
+    ? (Math.random() < 0.5 ? "english-first" : "russian-first")
+    : wordDirection;
+  const isEnglishFirst = currentWordDirection === "english-first";
+  els.wordPrompt.textContent = isEnglishFirst ? currentWord.word : currentWord.translations[0];
+  els.wordAnswer.textContent = isEnglishFirst ? currentWord.translations.join(" · ") : currentWord.word;
+  const isNew = !srsData.states[wordStateKey(currentWord)];
+  els.wordRank.textContent = `№ ${currentWord.rank} из ${wordDeck.words.length} · ${isNew ? "новое слово" : "повторение"}`;
+  els.wordReveal.disabled = false;
+}
+
+function updateWordSrs(quality) {
+  if (!currentWord) return;
+  const now = Date.now();
+  const key = wordStateKey(currentWord);
+  if (!srsData.settings.enabled) {
+    srsData.states[key] = {
+      ...SRS.defaultState(now),
+      d: currentWord.d || 1,
+      n: 1,
+      reps: 1,
+      last: now,
+      due: now + 100 * 365 * 24 * 60 * 60 * 1000,
+    };
+    saveSrsData();
+    return;
+  }
+  const deckModel = getDeckModel(WORD_DECK_ID);
+  const initialState = srsData.states[key] || { ...SRS.defaultState(now), d: currentWord.d || 1 };
+  const { newState, sample } = SRS.applyAnswer(
+    initialState,
+    quality,
+    srsData.settings,
+    deckModel.logK,
+    now,
+    deckModel,
+  );
+  srsData.states[key] = newState;
+  if (sample && srsData.settings.enableKTraining) {
+    deckModel.gradSum += sample.grad;
+    deckModel.count += 1;
+    if (SRS.maybeTrainK(deckModel, getDeckStates(WORD_DECK_ID), srsData.settings)) syncSrsKUi();
+  }
+  saveSrsData();
+}
+
+function gradeWord(quality) {
+  if (answered || els.wordAnswerPanel.hidden) return;
+  answered = true;
+  updateWordSrs(quality);
+  stats.total += 1;
+  if (quality <= 0) {
+    stats.streak = 0;
+    els.wordFeedback.textContent = "Слово скоро повторится.";
+    els.wordFeedback.classList.add("incorrect");
+  } else {
+    stats.correct += 1;
+    stats.streak += 1;
+    els.wordFeedback.textContent = "Ответ сохранён.";
+    els.wordFeedback.classList.add("correct");
+  }
+  renderStats();
+  nextProblemTimer = window.setTimeout(createProblem, 600);
+}
+
+function createProblem() {
+  if (activeDeckId === WORD_DECK_ID) createWordCard();
+  else createMathProblem();
 }
 
 function renderStats() {
@@ -269,7 +424,7 @@ function updateSrs(grade) {
     return;
   }
   const now = Date.now();
-  const deckModel = getActiveDeckModel();
+  const deckModel = getDeckModel("math");
   const oldState = srsData.states[current.key] || SRS.defaultState(now);
   const { newState, sample } = SRS.applyAnswer(
     oldState,
@@ -277,6 +432,7 @@ function updateSrs(grade) {
     srsData.settings,
     deckModel.logK,
     now,
+    deckModel,
   );
   srsData.cards[current.key] = {
     left: current.left,
@@ -289,7 +445,7 @@ function updateSrs(grade) {
   if (sample && srsData.settings.enableKTraining) {
     deckModel.gradSum += sample.grad;
     deckModel.count += 1;
-    if (SRS.maybeTrainK(deckModel, srsData.states, srsData.settings)) {
+    if (SRS.maybeTrainK(deckModel, getDeckStates("math"), srsData.settings)) {
       syncSrsKUi();
     }
   }
@@ -300,15 +456,16 @@ function renderSrsChart(k = Number(els.srsK.value)) {
   const safeK = clampNumber(k, 0.1, 2, SRS.START_K);
   const logK = Math.log(safeK);
   const pTarget = clampNumber(els.srsPTarget.value, 0.7, 0.95, 0.75);
+  const deckModel = getDeckModel();
   const width = 640;
   const height = 220;
   const padding = 22;
   const maxN = 20;
   const points = Array.from({ length: 101 }, (_, index) => {
     const n = (index / 100) * maxN;
-    return { n, strength: SRS.srsStrength(n, logK, pTarget) };
+    return { n, strength: SRS.srsStrength(n, logK, pTarget, deckModel.curveB) };
   });
-  const maxStrength = SRS.srsStrength(1000, logK, pTarget);
+  const maxStrength = SRS.srsStrength(1000, logK, pTarget, deckModel.curveB);
   const x = (n) => padding + (n / maxN) * (width - padding * 2);
   const y = (strength) => height - padding - (strength / maxStrength) * (height - padding * 2);
   const path = points.map((point, index) => `${index ? "L" : "M"}${x(point.n).toFixed(2)},${y(point.strength).toFixed(2)}`).join(" ");
@@ -316,7 +473,7 @@ function renderSrsChart(k = Number(els.srsK.value)) {
 }
 
 function syncSrsKUi() {
-  const k = Math.exp(getActiveDeckModel().logK);
+  const k = Math.exp(getDeckModel().logK);
   els.srsK.value = k;
   els.srsKValue.textContent = k.toFixed(6);
   renderSrsChart(k);
@@ -370,9 +527,36 @@ function syncSrsSettingsUi() {
   els.srsTrainK.checked = settings.enableKTraining;
 }
 
+function syncDeckUi() {
+  const isEnglish = activeDeckId === WORD_DECK_ID;
+  els.deckSelect.value = activeDeckId;
+  els.mathSettings.hidden = isEnglish;
+  els.wordSettings.hidden = !isEnglish;
+  els.mathCard.hidden = isEnglish;
+  els.wordCard.hidden = !isEnglish;
+  els.wordDirection.value = wordDirection;
+  els.srsKDeckName.textContent = DECK_NAMES[activeDeckId];
+  els.deckEyebrow.textContent = isEnglish ? "Тренажёр английских слов" : "Математический тренажёр";
+  syncSrsSettingsUi();
+}
+
+async function loadWordDeck() {
+  try {
+    const response = await fetch("./words.json");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    wordDeck = await response.json();
+    if (activeDeckId === WORD_DECK_ID) createWordCard();
+  } catch (error) {
+    els.wordPrompt.textContent = "Не удалось загрузить колоду";
+    els.wordRank.textContent = "Обновите страницу после подключения к интернету.";
+    els.wordReveal.disabled = true;
+    console.error(error);
+  }
+}
+
 function saveSrsSettingsFromUi() {
   const previousPTarget = srsData.settings.pTarget;
-  const deckModel = getActiveDeckModel();
+  const deckModel = getDeckModel();
   const previousLogK = deckModel.logK;
   srsData.settings = {
     enabled: els.srsEnabled.checked,
@@ -390,13 +574,14 @@ function saveSrsSettingsFromUi() {
     deckModel.count = 0;
   }
   if (previousPTarget !== srsData.settings.pTarget || previousLogK !== deckModel.logK) {
-    SRS.recalibrateAll(srsData.states, deckModel.logK, srsData.settings);
+    SRS.recalibrateAll(getDeckStates(), deckModel.logK, srsData.settings, deckModel);
   }
   saveSrsData();
   syncSrsSettingsUi();
 }
 
 els.answer.addEventListener("input", () => {
+  if (activeDeckId !== "math" || !current) return;
   const typedDigits = els.answer.value.replace(/\D/g, "").length;
   const expectedDigits = String(current.result).length;
   if (typedDigits >= expectedDigits) checkAnswer();
@@ -420,6 +605,30 @@ els.settingsToggle.addEventListener("click", () => {
   const open = els.settings.hidden;
   els.settings.hidden = !open;
   els.settingsToggle.setAttribute("aria-expanded", String(open));
+});
+
+els.deckSelect.addEventListener("change", () => {
+  activeDeckId = els.deckSelect.value === WORD_DECK_ID ? WORD_DECK_ID : "math";
+  localStorage.setItem(ACTIVE_DECK_STORAGE_KEY, activeDeckId);
+  window.clearTimeout(nextProblemTimer);
+  answered = false;
+  syncDeckUi();
+  createProblem();
+});
+
+els.wordDirection.addEventListener("change", () => {
+  wordDirection = els.wordDirection.value;
+  localStorage.setItem(WORD_DIRECTION_STORAGE_KEY, wordDirection);
+  createWordCard();
+});
+
+els.wordReveal.addEventListener("click", () => {
+  els.wordReveal.hidden = true;
+  els.wordAnswerPanel.hidden = false;
+});
+
+els.wordGrades.forEach((button) => {
+  button.addEventListener("click", () => gradeWord(Number(button.dataset.quality)));
 });
 
 [...els.operations, els.min, els.max].forEach((control) => {
@@ -452,8 +661,9 @@ els.srsPTarget.addEventListener("input", () => renderSrsChart());
 
 els.srsReset.addEventListener("click", () => {
   srsData.settings = { ...SRS.DEFAULT_SETTINGS };
-  srsData.deckModels[ACTIVE_DECK_ID] = createDeckModel();
-  SRS.recalibrateAll(srsData.states, getActiveDeckModel().logK, srsData.settings);
+  srsData.deckModels[activeDeckId] = createDeckModel(activeDeckId);
+  const deckModel = getDeckModel();
+  SRS.recalibrateAll(getDeckStates(), deckModel.logK, srsData.settings, deckModel);
   saveSrsData();
   syncSrsSettingsUi();
   createProblem();
@@ -469,9 +679,10 @@ els.reset.addEventListener("click", () => {
   createProblem();
 });
 
-syncSrsSettingsUi();
+syncDeckUi();
 renderStats();
 createProblem();
+void loadWordDeck();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js"));
