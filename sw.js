@@ -1,4 +1,4 @@
-const CACHE = "math-trainer-v9";
+const CACHE = "math-trainer-v10";
 const ASSETS = ["./", "./index.html", "./styles.css", "./srs.js", "./app.js", "./words.json", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

@@ -147,6 +147,7 @@ let pendingWordCorrect = false;
 let current = null;
 let answered = false;
 let nextProblemTimer = null;
+let wordResultScrollTimer = null;
 let problemStartedAt = 0;
 let pausedAt = null;
 let pausedDuration = 0;
@@ -397,12 +398,23 @@ function showTypedWordResult(quality, correct, message) {
   if (answered) return;
   answered = true;
   selectPendingWordQuality(quality, correct);
+  els.wordInput.blur();
   els.wordInput.disabled = true;
   els.wordDontKnow.disabled = true;
+  els.wordInputForm.hidden = true;
   els.wordAnswerPanel.hidden = false;
   els.wordNext.hidden = false;
   els.wordFeedback.textContent = `${message} Оценка: ${qualityLabel(quality)}. Её можно изменить.`;
   els.wordFeedback.classList.add(correct ? "correct" : "incorrect");
+  wordResultScrollTimer = window.setTimeout(() => {
+    wordResultScrollTimer = null;
+    if (typeof els.wordAnswerPanel.scrollIntoView !== "function") return;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    els.wordAnswerPanel.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "center",
+    });
+  }, 80);
 }
 
 function commitPendingWordGrade() {
@@ -422,6 +434,8 @@ function commitPendingWordGrade() {
 
 function createWordCard() {
   commitPendingWordGrade();
+  window.clearTimeout(wordResultScrollTimer);
+  wordResultScrollTimer = null;
   window.clearTimeout(nextProblemTimer);
   nextProblemTimer = null;
   answered = false;
