@@ -45,6 +45,46 @@
           </label>
         </div>
         <p class="settings-note">В делении ответы всегда целые, без остатка.</p>
+
+        <fieldset class="srs-settings">
+          <legend>Интервальное повторение</legend>
+          <label class="toggle-row">
+            <input id="srs-enabled" type="checkbox" checked />
+            Использовать модель полузабывания
+          </label>
+          <div id="srs-parameters" class="srs-parameters">
+            <label>
+              Целевая вероятность
+              <input id="srs-p-target" type="number" min="0.7" max="0.95" step="0.01" value="0.75" />
+            </label>
+            <label>
+              Сглаживание сложности
+              <input id="srs-lambda" type="number" min="0" max="0.999" step="0.01" value="0.15" />
+            </label>
+            <label>
+              Скорость обучения k
+              <input id="srs-learning-rate" type="number" min="0.001" max="0.2" step="0.001" value="0.05" />
+            </label>
+            <label>
+              Размер пакета
+              <input id="srs-batch-size" type="number" min="5" max="100" step="1" value="20" />
+            </label>
+            <label>
+              Предел оценки 100%
+              <input id="srs-quality-ceiling" type="number" min="0.5" max="0.99" step="0.005" value="0.875" />
+            </label>
+            <label>
+              Текущее k
+              <input id="srs-k" type="number" min="0.001" max="2" step="0.000001" value="0.895928" />
+            </label>
+            <label class="toggle-row srs-training-toggle">
+              <input id="srs-train-k" type="checkbox" checked />
+              Автоматически обучать k
+            </label>
+            <button id="srs-reset" class="small-button" type="button">Стандартные параметры</button>
+          </div>
+          <p class="settings-note">Параметры и история повторений хранятся только на этом устройстве.</p>
+        </fieldset>
       </section>
 
       <section class="game-card" aria-labelledby="problem-label">
@@ -76,8 +116,9 @@
         <div><strong id="total-count">0</strong><span>всего</span></div>
       </section>
 
-      <button id="reset-stats" class="text-button" type="button">Сбросить статистику</button>
+      <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
+    <script src="./srs.js" defer></script>
     <script src="./app.js" defer></script>
   </body>
 </html>

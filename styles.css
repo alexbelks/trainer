@@ -87,6 +87,40 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 }
 .settings-note { margin: -4px 0 0; color: #6b6672; font-size: .9rem; }
 
+.srs-settings {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid #ded5f5;
+}
+.srs-settings legend { padding-top: 4px; }
+.toggle-row { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.srs-parameters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.srs-parameters[hidden] { display: none; }
+.srs-parameters > label:not(.toggle-row) { display: grid; gap: 6px; color: #4e4955; font-size: .9rem; font-weight: 650; }
+.srs-parameters input[type="number"] {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid #c9c1d9;
+  border-radius: 11px;
+  background: #fff;
+}
+.srs-training-toggle { align-self: center; }
+.small-button {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: #ebe4ff;
+  color: #544081;
+  font-weight: 700;
+}
+
 .game-card {
   padding: clamp(24px, 6vw, 48px);
   border: 1px solid rgba(103, 80, 164, .12);
@@ -143,6 +177,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   .eyebrow { font-size: .74rem; }
   .icon-button { padding-inline: 12px; }
   .answer-row { flex-direction: column; }
+  .srs-parameters { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
