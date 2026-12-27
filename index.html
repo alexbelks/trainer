@@ -102,7 +102,7 @@
               <input id="srs-k" type="range" min="0.1" max="2" step="0.001" value="0.895928" />
             </label>
             <figure class="srs-chart">
-              <figcaption id="srs-chart-title">S(n) — сила памяти</figcaption>
+              <figcaption id="srs-chart-title">S(n) и интервалы повторений при d = 1</figcaption>
               <svg
                 id="srs-chart"
                 viewBox="0 0 640 220"
@@ -110,6 +110,8 @@
                 aria-labelledby="srs-chart-title"
                 preserveAspectRatio="xMidYMid meet"
               ></svg>
+              <div id="srs-intervals" class="srs-intervals" aria-label="Интервалы по номеру повторения"></div>
+              <p class="srs-chart-note">Для конкретной карточки интервал дополнительно зависит от её сложности d.</p>
             </figure>
             <label class="toggle-row srs-training-toggle">
               <input id="srs-train-k" type="checkbox" checked />
@@ -152,10 +154,10 @@
         <div id="word-answer-panel" class="word-answer-panel" hidden>
           <div id="word-answer" class="word-answer" aria-live="polite"></div>
           <div class="word-grades" aria-label="Оценить ответ">
-            <button type="button" data-quality="0">Не помню</button>
-            <button type="button" data-quality="0.5">Трудно</button>
-            <button type="button" data-quality="0.75">Помню</button>
-            <button type="button" data-quality="1">Легко</button>
+            <button type="button" data-quality="0"><span>Не помню</span><small data-grade-interval></small></button>
+            <button type="button" data-quality="0.5"><span>Трудно</span><small data-grade-interval></small></button>
+            <button type="button" data-quality="0.75"><span>Помню</span><small data-grade-interval></small></button>
+            <button type="button" data-quality="1"><span>Легко</span><small data-grade-interval></small></button>
           </div>
         </div>
         <p id="word-feedback" class="feedback" aria-live="polite">&nbsp;</p>

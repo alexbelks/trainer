@@ -35,6 +35,7 @@ const els = {
   srsK: document.querySelector("#srs-k"),
   srsKValue: document.querySelector("#srs-k-value"),
   srsChart: document.querySelector("#srs-chart"),
+  srsIntervals: document.querySelector("#srs-intervals"),
   srsKDeckName: document.querySelector("#srs-k-deck-name"),
   srsTrainK: document.querySelector("#srs-train-k"),
   srsReset: document.querySelector("#srs-reset"),
@@ -151,6 +152,17 @@ function median(values) {
 function clampNumber(value, min, max, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback;
+}
+
+function formatInterval(milliseconds) {
+  const minutes = Math.max(1, milliseconds / 60000);
+  if (minutes < 60) return `${Math.round(minutes)} мин`;
+  const hours = minutes / 60;
+  if (hours < 24) return `${Math.round(hours)} ч`;
+  const days = hours / 24;
+  if (days < 60) return `${Math.round(days)} дн`;
+  if (days < 730) return `${Math.round(days / 30)} мес`;
+  return `${(days / 365).toFixed(days < 3650 ? 1 : 0)} г`;
 }
 
 function getRange() {
@@ -323,6 +335,32 @@ function createWordCard() {
   const isNew = !srsData.states[wordStateKey(currentWord)];
   els.wordRank.textContent = `№ ${currentWord.rank} из ${wordDeck.words.length} · ${isNew ? "новое слово" : "повторение"}`;
   els.wordReveal.disabled = false;
+  renderWordGradeIntervals();
+}
+
+function renderWordGradeIntervals() {
+  if (!currentWord) return;
+  const now = Date.now();
+  const deckModel = getDeckModel(WORD_DECK_ID);
+  const key = wordStateKey(currentWord);
+  const initialState = srsData.states[key] || { ...SRS.defaultState(now), d: currentWord.d || 1 };
+  els.wordGrades.forEach((button) => {
+    const output = button.querySelector("[data-grade-interval]");
+    if (!output) return;
+    if (!srsData.settings.enabled) {
+      output.textContent = "без повтора";
+      return;
+    }
+    const { newState } = SRS.applyAnswer(
+      initialState,
+      Number(button.dataset.quality),
+      srsData.settings,
+      deckModel.logK,
+      now,
+      deckModel,
+    );
+    output.textContent = `через ${formatInterval(newState.due - now)}`;
+  });
 }
 
 function updateWordSrs(quality) {
@@ -470,6 +508,11 @@ function renderSrsChart(k = Number(els.srsK.value)) {
   const y = (strength) => height - padding - (strength / maxStrength) * (height - padding * 2);
   const path = points.map((point, index) => `${index ? "L" : "M"}${x(point.n).toFixed(2)},${y(point.strength).toFixed(2)}`).join(" ");
   els.srsChart.innerHTML = `<line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#c9c1d9" /><path d="${path}" fill="none" stroke="#6750a4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><text x="${padding}" y="${height - 5}" fill="#6b6672" font-size="12">0</text><text x="${width - padding}" y="${height - 5}" text-anchor="end" fill="#6b6672" font-size="12">20 повторений</text>`;
+  els.srsIntervals.innerHTML = Array.from({ length: maxN }, (_, index) => {
+    const n = index + 1;
+    const intervalDays = SRS.intervalDaysForRepetition(n, 1, logK, pTarget, deckModel);
+    return `<div class="srs-interval"><span>${n}-е</span><strong>${formatInterval(intervalDays * 86400000)}</strong></div>`;
+  }).join("");
 }
 
 function syncSrsKUi() {

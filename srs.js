@@ -49,6 +49,16 @@
     return Math.pow(2, -elapsedDays / halfLifeDays);
   }
 
+  function intervalDaysForRepetition(n, d, logK, pTarget, model = {}) {
+    const { curveB, minIntervalDays } = modelParameters(model);
+    const safeTarget = clamp(pTarget, 1e-4, 1 - 1e-4);
+    const strength = srsStrength(n, logK, safeTarget, curveB);
+    return Math.max(
+      minIntervalDays,
+      (strength / Math.max(1e-6, d)) * log2(1 / safeTarget),
+    );
+  }
+
   function smoothLog(oldValue, observedValue, lambda) {
     const safeOld = Math.max(oldValue, 1e-6);
     const safeObserved = Math.max(observedValue, 1e-6);
@@ -227,6 +237,7 @@
     applyAnswer,
     curveBForFirstInterval,
     defaultState,
+    intervalDaysForRepetition,
     maybeTrainK,
     normalizeState,
     probabilityFromHalfLife,

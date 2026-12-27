@@ -136,6 +136,23 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .srs-chart { grid-column: 1 / -1; margin: 0; }
 .srs-chart figcaption { margin-bottom: 6px; color: #6b6672; font-size: .85rem; }
 .srs-chart svg { display: block; width: 100%; height: auto; }
+.srs-intervals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.srs-interval {
+  display: grid;
+  gap: 2px;
+  padding: 7px 5px;
+  border-radius: 9px;
+  background: #f3efff;
+  text-align: center;
+}
+.srs-interval span { color: #7a7482; font-size: .75rem; }
+.srs-interval strong { color: #544081; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.srs-chart-note { margin: 8px 0 0; color: #7a7482; font-size: .78rem; }
 .srs-training-toggle { align-self: center; }
 .small-button {
   min-height: 42px;
@@ -210,6 +227,9 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   color: #544081;
   font-weight: 700;
 }
+.word-grades button span,
+.word-grades button small { display: block; }
+.word-grades button small { margin-top: 3px; color: #76659d; font-size: .75rem; font-weight: 650; }
 
 .stats {
   display: grid;
@@ -236,6 +256,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   .icon-button { padding-inline: 12px; }
   .answer-row { flex-direction: column; }
   .srs-parameters { grid-template-columns: 1fr; }
+  .srs-intervals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .word-grades { grid-template-columns: repeat(2, 1fr); }
 }
 
