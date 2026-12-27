@@ -110,6 +110,13 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   border-radius: 11px;
   background: #fff;
 }
+.srs-k-setting { grid-column: 1 / -1; }
+.srs-k-heading { display: flex; justify-content: space-between; gap: 12px; }
+.srs-k-heading output { color: #544081; font-variant-numeric: tabular-nums; }
+.srs-k-setting input[type="range"] { width: 100%; min-height: 36px; margin: 0; accent-color: #6750a4; }
+.srs-chart { grid-column: 1 / -1; margin: 0; }
+.srs-chart figcaption { margin-bottom: 6px; color: #6b6672; font-size: .85rem; }
+.srs-chart svg { display: block; width: 100%; height: auto; }
 .srs-training-toggle { align-self: center; }
 .small-button {
   min-height: 42px;

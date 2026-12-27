@@ -19,6 +19,8 @@ const els = {
   srsBatchSize: document.querySelector("#srs-batch-size"),
   srsQualityCeiling: document.querySelector("#srs-quality-ceiling"),
   srsK: document.querySelector("#srs-k"),
+  srsKValue: document.querySelector("#srs-k-value"),
+  srsChart: document.querySelector("#srs-chart"),
   srsTrainK: document.querySelector("#srs-train-k"),
   srsReset: document.querySelector("#srs-reset"),
 };
@@ -28,6 +30,11 @@ const defaultMedianMs = { add: 8000, subtract: 8000, multiply: 10000, divide: 10
 const MAX_RANGE_VALUE = 1_000_000;
 const MAX_BUCKET_SAMPLES = 50;
 const SRS_STORAGE_KEY = "math-trainer-srs-v1";
+const ACTIVE_DECK_ID = "math";
+
+function createDeckModel() {
+  return { logK: Math.log(SRS.START_K), gradSum: 0, count: 0 };
+}
 
 function loadStored(key, fallback) {
   try {
@@ -40,7 +47,7 @@ function loadStored(key, fallback) {
 function createDefaultSrsData() {
   return {
     settings: { ...SRS.DEFAULT_SETTINGS },
-    global: { logK: Math.log(SRS.START_K), gradSum: 0, count: 0 },
+    deckModels: { [ACTIVE_DECK_ID]: createDeckModel() },
     states: {},
     cards: {},
     timing: {},
@@ -58,7 +65,9 @@ function loadSrsData() {
 
   const data = {
     settings: { ...defaults.settings, ...(saved.settings || {}) },
-    global: { ...defaults.global, ...(saved.global || {}) },
+    deckModels: saved.deckModels || {
+      [ACTIVE_DECK_ID]: { ...createDeckModel(), ...(saved.global || {}) },
+    },
     states: saved.states || {},
     cards: saved.cards || {},
     timing: saved.timing || oldAdaptive?.buckets || {},
@@ -68,6 +77,13 @@ function loadSrsData() {
     data.states[key] = SRS.normalizeState(data.states[key], now);
   }
   return data;
+}
+
+function getActiveDeckModel() {
+  if (!srsData.deckModels[ACTIVE_DECK_ID]) {
+    srsData.deckModels[ACTIVE_DECK_ID] = createDeckModel();
+  }
+  return srsData.deckModels[ACTIVE_DECK_ID];
 }
 
 let stats = loadStored("math-trainer-stats", { correct: 0, streak: 0, total: 0 });
@@ -253,12 +269,13 @@ function updateSrs(grade) {
     return;
   }
   const now = Date.now();
+  const deckModel = getActiveDeckModel();
   const oldState = srsData.states[current.key] || SRS.defaultState(now);
   const { newState, sample } = SRS.applyAnswer(
     oldState,
     grade.quality,
     srsData.settings,
-    srsData.global.logK,
+    deckModel.logK,
     now,
   );
   srsData.cards[current.key] = {
@@ -270,13 +287,39 @@ function updateSrs(grade) {
   srsData.states[current.key] = newState;
 
   if (sample && srsData.settings.enableKTraining) {
-    srsData.global.gradSum += sample.grad;
-    srsData.global.count += 1;
-    if (SRS.maybeTrainK(srsData.global, srsData.states, srsData.settings)) {
-      els.srsK.value = Math.exp(srsData.global.logK).toFixed(6);
+    deckModel.gradSum += sample.grad;
+    deckModel.count += 1;
+    if (SRS.maybeTrainK(deckModel, srsData.states, srsData.settings)) {
+      syncSrsKUi();
     }
   }
   saveSrsData();
+}
+
+function renderSrsChart(k = Number(els.srsK.value)) {
+  const safeK = clampNumber(k, 0.1, 2, SRS.START_K);
+  const logK = Math.log(safeK);
+  const pTarget = clampNumber(els.srsPTarget.value, 0.7, 0.95, 0.75);
+  const width = 640;
+  const height = 220;
+  const padding = 22;
+  const maxN = 20;
+  const points = Array.from({ length: 101 }, (_, index) => {
+    const n = (index / 100) * maxN;
+    return { n, strength: SRS.srsStrength(n, logK, pTarget) };
+  });
+  const maxStrength = SRS.srsStrength(1000, logK, pTarget);
+  const x = (n) => padding + (n / maxN) * (width - padding * 2);
+  const y = (strength) => height - padding - (strength / maxStrength) * (height - padding * 2);
+  const path = points.map((point, index) => `${index ? "L" : "M"}${x(point.n).toFixed(2)},${y(point.strength).toFixed(2)}`).join(" ");
+  els.srsChart.innerHTML = `<line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#c9c1d9" /><path d="${path}" fill="none" stroke="#6750a4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><text x="${padding}" y="${height - 5}" fill="#6b6672" font-size="12">0</text><text x="${width - padding}" y="${height - 5}" text-anchor="end" fill="#6b6672" font-size="12">20 повторений</text>`;
+}
+
+function syncSrsKUi() {
+  const k = Math.exp(getActiveDeckModel().logK);
+  els.srsK.value = k;
+  els.srsKValue.textContent = k.toFixed(6);
+  renderSrsChart(k);
 }
 
 function checkAnswer() {
@@ -323,13 +366,14 @@ function syncSrsSettingsUi() {
   els.srsLearningRate.value = settings.lrLogK;
   els.srsBatchSize.value = settings.batchSize;
   els.srsQualityCeiling.value = settings.qCeil100;
-  els.srsK.value = Math.exp(srsData.global.logK).toFixed(6);
+  syncSrsKUi();
   els.srsTrainK.checked = settings.enableKTraining;
 }
 
 function saveSrsSettingsFromUi() {
   const previousPTarget = srsData.settings.pTarget;
-  const previousLogK = srsData.global.logK;
+  const deckModel = getActiveDeckModel();
+  const previousLogK = deckModel.logK;
   srsData.settings = {
     enabled: els.srsEnabled.checked,
     pTarget: clampNumber(els.srsPTarget.value, 0.7, 0.95, 0.75),
@@ -339,14 +383,14 @@ function saveSrsSettingsFromUi() {
     enableKTraining: els.srsTrainK.checked,
     qCeil100: clampNumber(els.srsQualityCeiling.value, 0.5, 0.99, 0.875),
   };
-  const k = clampNumber(els.srsK.value, 0.001, 2, SRS.START_K);
-  srsData.global.logK = Math.log(k);
-  if (srsData.global.logK !== previousLogK) {
-    srsData.global.gradSum = 0;
-    srsData.global.count = 0;
+  const k = clampNumber(els.srsK.value, 0.1, 2, SRS.START_K);
+  deckModel.logK = Math.log(k);
+  if (deckModel.logK !== previousLogK) {
+    deckModel.gradSum = 0;
+    deckModel.count = 0;
   }
-  if (previousPTarget !== srsData.settings.pTarget || previousLogK !== srsData.global.logK) {
-    SRS.recalibrateAll(srsData.states, srsData.global.logK, srsData.settings);
+  if (previousPTarget !== srsData.settings.pTarget || previousLogK !== deckModel.logK) {
+    SRS.recalibrateAll(srsData.states, deckModel.logK, srsData.settings);
   }
   saveSrsData();
   syncSrsSettingsUi();
@@ -398,10 +442,18 @@ els.settingsToggle.addEventListener("click", () => {
   });
 });
 
+els.srsK.addEventListener("input", () => {
+  const k = clampNumber(els.srsK.value, 0.1, 2, SRS.START_K);
+  els.srsKValue.textContent = k.toFixed(3);
+  renderSrsChart(k);
+});
+
+els.srsPTarget.addEventListener("input", () => renderSrsChart());
+
 els.srsReset.addEventListener("click", () => {
   srsData.settings = { ...SRS.DEFAULT_SETTINGS };
-  srsData.global = { logK: Math.log(SRS.START_K), gradSum: 0, count: 0 };
-  SRS.recalibrateAll(srsData.states, srsData.global.logK, srsData.settings);
+  srsData.deckModels[ACTIVE_DECK_ID] = createDeckModel();
+  SRS.recalibrateAll(srsData.states, getActiveDeckModel().logK, srsData.settings);
   saveSrsData();
   syncSrsSettingsUi();
   createProblem();
