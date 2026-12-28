@@ -23,6 +23,9 @@ const els = {
   cardEditId: document.querySelector("#card-edit-id"),
   cardWord: document.querySelector("#card-word"),
   cardTranslations: document.querySelector("#card-translations"),
+  cardLinkSelected: document.querySelector("#card-link-selected"),
+  cardLinkSearch: document.querySelector("#card-link-search"),
+  cardLinkResults: document.querySelector("#card-link-results"),
   cardSave: document.querySelector("#card-save"),
   cardFormCancel: document.querySelector("#card-form-cancel"),
   cardFormMessage: document.querySelector("#card-form-message"),
@@ -38,6 +41,15 @@ const els = {
   wordReveal: document.querySelector("#word-reveal"),
   wordAnswerPanel: document.querySelector("#word-answer-panel"),
   wordAnswer: document.querySelector("#word-answer"),
+  wordRelations: document.querySelector("#word-relations"),
+  wordRelationLinks: document.querySelector("#word-relation-links"),
+  wordGraphBrowser: document.querySelector("#word-graph-browser"),
+  wordGraphBack: document.querySelector("#word-graph-back"),
+  wordGraphClose: document.querySelector("#word-graph-close"),
+  wordGraphWord: document.querySelector("#word-graph-word"),
+  wordGraphTranslations: document.querySelector("#word-graph-translations"),
+  wordGraphChildren: document.querySelector("#word-graph-children"),
+  wordGraphParents: document.querySelector("#word-graph-parents"),
   wordFeedback: document.querySelector("#word-feedback"),
   wordNext: document.querySelector("#word-next"),
   wordGrades: [...document.querySelectorAll("[data-quality]")],
@@ -77,6 +89,7 @@ const WORD_DIRECTION_STORAGE_KEY = "trainer-word-direction";
 const WORD_ANSWER_MODE_STORAGE_KEY = "trainer-word-answer-mode";
 const WORD_OVERRIDES_STORAGE_KEY = "trainer-word-overrides-v1";
 const CUSTOM_WORDS_STORAGE_KEY = "trainer-custom-words-v1";
+const WORD_LINKS_STORAGE_KEY = "trainer-word-links-v1";
 const PREFERENCES_META_STORAGE_KEY = "trainer-preferences-updated-at";
 const MATH_SETTINGS_STORAGE_KEY = "trainer-math-settings-v1";
 const DECK_NAMES = { math: "Математика", "english-frequency": "Английские слова" };
@@ -173,6 +186,7 @@ let wordAnswerMode = ["russian-input", "always-input", "cards"].includes(localSt
 let preferencesUpdatedAt = Number(localStorage.getItem(PREFERENCES_META_STORAGE_KEY)) || 0;
 let wordOverrides = loadStored(WORD_OVERRIDES_STORAGE_KEY, {});
 let customWords = loadStored(CUSTOM_WORDS_STORAGE_KEY, {});
+let wordLinks = loadStored(WORD_LINKS_STORAGE_KEY, {});
 let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
   min: 1,
   max: 10,
@@ -192,6 +206,9 @@ let problemStartedAt = 0;
 let pausedAt = null;
 let pausedDuration = 0;
 let cardListPage = 0;
+let editingChildIds = [];
+let graphBrowseId = null;
+let graphHistory = [];
 
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const digitCount = (value) => String(Math.abs(value)).length;
@@ -422,6 +439,91 @@ function findWordCard(cardId) {
   return allWordCards().find((card) => card.id === cardId) || null;
 }
 
+function childIdsFor(cardId) {
+  const record = wordLinks[cardId];
+  if (!record || record.deleted || !Array.isArray(record.childIds)) return [];
+  return [...new Set(record.childIds)].filter((id) => id !== cardId && findWordCard(id));
+}
+
+function childCardsFor(cardId) {
+  return childIdsFor(cardId).map(findWordCard).filter(Boolean);
+}
+
+function parentCardsFor(cardId) {
+  return Object.entries(wordLinks)
+    .filter(([parentId, record]) => !record?.deleted && record?.childIds?.includes(cardId) && parentId !== cardId)
+    .map(([parentId]) => findWordCard(parentId))
+    .filter(Boolean);
+}
+
+function saveWordLinks() {
+  localStorage.setItem(WORD_LINKS_STORAGE_KEY, JSON.stringify(wordLinks));
+  notifyLocalDataChanged();
+}
+
+function createRelationButton(card, onClick, removable = false) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `relation-chip${removable ? " removable" : ""}`;
+  const translation = effectiveTranslations(card)[0];
+  button.textContent = `${effectiveWord(card)}${translation ? ` · ${translation}` : ""}${removable ? " ×" : ""}`;
+  button.addEventListener("pointerdown", (event) => event.stopPropagation());
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function closeGraphBrowser() {
+  graphBrowseId = null;
+  graphHistory = [];
+  els.wordGraphBrowser.hidden = true;
+}
+
+function renderGraphGroup(container, title, cards) {
+  container.replaceChildren();
+  if (!cards.length) return;
+  const heading = document.createElement("h4");
+  heading.textContent = title;
+  const links = document.createElement("div");
+  links.className = "relation-links";
+  cards.forEach((card) => {
+    links.append(createRelationButton(card, () => openGraphCard(card.id)));
+  });
+  container.append(heading, links);
+}
+
+function renderGraphBrowser() {
+  const card = findWordCard(graphBrowseId);
+  if (!card) {
+    closeGraphBrowser();
+    return;
+  }
+  els.wordGraphBrowser.hidden = false;
+  els.wordGraphWord.textContent = effectiveWord(card);
+  els.wordGraphTranslations.textContent = effectiveTranslations(card).join(" · ");
+  renderGraphGroup(els.wordGraphChildren, "Подкарточки", childCardsFor(card.id));
+  renderGraphGroup(els.wordGraphParents, "Связана с карточками", parentCardsFor(card.id));
+  els.wordGraphBack.disabled = graphHistory.length === 0;
+}
+
+function openGraphCard(cardId) {
+  if (!findWordCard(cardId)) return;
+  window.clearTimeout(nextProblemTimer);
+  nextProblemTimer = null;
+  const previous = graphBrowseId || currentWord?.id;
+  if (previous && previous !== cardId) graphHistory.push(previous);
+  graphBrowseId = cardId;
+  renderGraphBrowser();
+}
+
+function renderCurrentWordRelations() {
+  const children = currentWord ? childCardsFor(currentWord.id) : [];
+  els.wordRelationLinks.replaceChildren();
+  children.forEach((card) => {
+    els.wordRelationLinks.append(createRelationButton(card, () => openGraphCard(card.id)));
+  });
+  els.wordRelations.hidden = children.length === 0;
+}
+
 function renderCurrentWordText() {
   if (!currentWord) return;
   const translations = effectiveTranslations(currentWord);
@@ -551,22 +653,81 @@ function setCardFormMessage(message = "", error = false) {
 function resetCardForm() {
   els.cardForm.reset();
   els.cardEditId.value = "";
+  editingChildIds = [];
   els.cardFormTitle.textContent = "Добавить карточку";
   els.cardSave.textContent = "Добавить";
   els.cardFormCancel.hidden = true;
   setCardFormMessage();
+  renderLinkEditor();
+}
+
+function renderLinkEditor() {
+  els.cardLinkSelected.replaceChildren();
+  editingChildIds = [...new Set(editingChildIds)].filter((id) => findWordCard(id));
+  editingChildIds.forEach((cardId) => {
+    const card = findWordCard(cardId);
+    if (!card) return;
+    els.cardLinkSelected.append(createRelationButton(card, () => {
+      editingChildIds = editingChildIds.filter((id) => id !== cardId);
+      renderLinkEditor();
+      renderLinkSearchResults();
+    }, true));
+  });
+  if (!editingChildIds.length) {
+    const empty = document.createElement("span");
+    empty.className = "link-editor-empty";
+    empty.textContent = "Подкарточки пока не выбраны";
+    els.cardLinkSelected.append(empty);
+  }
+}
+
+function renderLinkSearchResults() {
+  els.cardLinkResults.replaceChildren();
+  const query = normalizeWordAnswer(els.cardLinkSearch.value);
+  if (!query) return;
+  const editingId = els.cardEditId.value;
+  const matches = allWordCards().filter((card) => {
+    if (card.id === editingId || editingChildIds.includes(card.id)) return false;
+    return [effectiveWord(card), ...effectiveTranslations(card)]
+      .map(normalizeWordAnswer)
+      .join(" ")
+      .includes(query);
+  }).slice(0, 8);
+  matches.forEach((card) => {
+    els.cardLinkResults.append(createRelationButton(card, () => {
+      editingChildIds.push(card.id);
+      els.cardLinkSearch.value = "";
+      renderLinkEditor();
+      renderLinkSearchResults();
+    }));
+  });
+  if (!matches.length) {
+    const empty = document.createElement("span");
+    empty.className = "link-editor-empty";
+    empty.textContent = "Ничего не найдено";
+    els.cardLinkResults.append(empty);
+  }
+}
+
+function persistCardLinks(cardId, updatedAt = Date.now()) {
+  wordLinks[cardId] = { childIds: [...new Set(editingChildIds)].filter((id) => id !== cardId), updatedAt };
+  saveWordLinks();
 }
 
 function beginCardEdit(cardId) {
   const card = findWordCard(cardId);
   if (!card) return;
   els.cardEditId.value = card.id;
+  editingChildIds = childIdsFor(card.id);
   els.cardWord.value = effectiveWord(card);
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
   els.cardFormTitle.textContent = "Изменить карточку";
   els.cardSave.textContent = "Сохранить";
   els.cardFormCancel.hidden = false;
   setCardFormMessage();
+  els.cardLinkSearch.value = "";
+  renderLinkEditor();
+  renderLinkSearchResults();
   els.cardManager.open = true;
   els.cardWord.focus();
   els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "center" });
@@ -583,7 +744,8 @@ function createCardListItem(card) {
   translations.textContent = effectiveTranslations(card).join(" · ");
   const meta = document.createElement("span");
   const state = srsData.states[wordStateKey(card)];
-  meta.textContent = `${card.custom ? "Своя карточка" : `№ ${card.rank}`} · ${state ? "уже изучается" : "новая"}`;
+  const linkCount = childIdsFor(card.id).length;
+  meta.textContent = `${card.custom ? "Своя карточка" : `№ ${card.rank}`} · ${state ? "уже изучается" : "новая"} · связей: ${linkCount}`;
   text.append(word, translations, meta);
 
   const actions = document.createElement("div");
@@ -604,6 +766,8 @@ function createCardListItem(card) {
       const now = Date.now();
       customWords[card.id] = { ...card, deleted: true, updatedAt: now };
       saveCustomWords();
+      wordLinks[card.id] = { childIds: [], deleted: true, updatedAt: now };
+      saveWordLinks();
       if (currentWord?.id === card.id) {
         currentWord = null;
         if (activeDeckId === WORD_DECK_ID) createWordCard();
@@ -647,6 +811,7 @@ function renderCardList() {
 
 function createWordCard() {
   commitPendingWordGrade();
+  closeGraphBrowser();
   window.clearTimeout(wordResultScrollTimer);
   wordResultScrollTimer = null;
   window.clearTimeout(nextProblemTimer);
@@ -681,6 +846,7 @@ function createWordCard() {
     ? (Math.random() < 0.5 ? "english-first" : "russian-first")
     : wordDirection;
   renderCurrentWordText();
+  renderCurrentWordRelations();
   const isNew = !srsData.states[wordStateKey(currentWord)];
   const position = currentWord.custom ? "Своя карточка" : `№ ${currentWord.rank} из ${wordDeck.words.length}`;
   els.wordRank.textContent = `${position} · ${isNew ? "новая" : "повторение"}`;
@@ -995,6 +1161,8 @@ async function loadWordDeck() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     wordDeck = await response.json();
     renderCardList();
+    renderLinkEditor();
+    renderLinkSearchResults();
     if (activeDeckId === WORD_DECK_ID) createWordCard();
   } catch (error) {
     els.wordPrompt.textContent = "Не удалось загрузить колоду";
@@ -1046,7 +1214,7 @@ function newerRecord(localValue, remoteValue, fallbackLocal = 0, fallbackRemote 
 
 function exportSyncPayload() {
   return {
-    version: 2,
+    version: 3,
     srsData,
     stats,
     preferences: {
@@ -1058,6 +1226,7 @@ function exportSyncPayload() {
     mathPreferences,
     wordOverrides,
     customWords,
+    wordLinks,
   };
 }
 
@@ -1145,6 +1314,15 @@ function mergeSyncPayload(remotePayload) {
   });
   customWords = mergedCustomWords;
 
+  const remoteWordLinks = remotePayload.wordLinks && typeof remotePayload.wordLinks === "object"
+    ? remotePayload.wordLinks
+    : {};
+  const mergedWordLinks = {};
+  new Set([...Object.keys(wordLinks), ...Object.keys(remoteWordLinks)]).forEach((key) => {
+    mergedWordLinks[key] = newerRecord(wordLinks[key], remoteWordLinks[key]);
+  });
+  wordLinks = mergedWordLinks;
+
   localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(srsData));
   localStorage.setItem("math-trainer-stats", JSON.stringify(stats));
   localStorage.setItem(ACTIVE_DECK_STORAGE_KEY, activeDeckId);
@@ -1154,13 +1332,18 @@ function mergeSyncPayload(remotePayload) {
   localStorage.setItem(MATH_SETTINGS_STORAGE_KEY, JSON.stringify(mathPreferences));
   localStorage.setItem(WORD_OVERRIDES_STORAGE_KEY, JSON.stringify(wordOverrides));
   localStorage.setItem(CUSTOM_WORDS_STORAGE_KEY, JSON.stringify(customWords));
+  localStorage.setItem(WORD_LINKS_STORAGE_KEY, JSON.stringify(wordLinks));
 
   applyMathPreferences();
   syncDeckUi();
   renderStats(false);
   if (currentWord) currentWord = findWordCard(currentWord.id);
   renderCurrentWordText();
+  renderCurrentWordRelations();
+  if (graphBrowseId) renderGraphBrowser();
   renderCardList();
+  renderLinkEditor();
+  renderLinkSearchResults();
   if ((preferencesChanged || (activeDeckId === WORD_DECK_ID && !currentWord)) && pendingWordQuality === null) createProblem();
   return true;
 }
@@ -1259,6 +1442,7 @@ els.wordEditor.addEventListener("submit", (event) => {
     saveWordOverrides();
   }
   renderCurrentWordText();
+  renderCurrentWordRelations();
   renderCardList();
   els.wordEditor.hidden = true;
   els.wordFeedback.textContent = "Карточка сохранена и будет синхронизирована.";
@@ -1270,6 +1454,7 @@ els.wordEditorReset.addEventListener("click", () => {
   wordOverrides[currentWord.id] = { deleted: true, word: null, translations: null, updatedAt: Date.now() };
   saveWordOverrides();
   renderCurrentWordText();
+  renderCurrentWordRelations();
   renderCardList();
   els.wordEditor.hidden = true;
   els.wordFeedback.textContent = "Восстановлена исходная карточка.";
@@ -1304,6 +1489,7 @@ els.cardForm.addEventListener("submit", (event) => {
       updatedAt: now,
     };
     saveCustomWords();
+    persistCardLinks(id, now);
     resetCardForm();
     setCardFormMessage("Карточка добавлена и появится в обучении.");
   } else {
@@ -1319,9 +1505,11 @@ els.cardForm.addEventListener("submit", (event) => {
       wordOverrides[card.id] = { word, translations, updatedAt: now };
       saveWordOverrides();
     }
+    persistCardLinks(card.id, now);
     if (currentWord?.id === card.id) {
       currentWord = findWordCard(card.id);
       renderCurrentWordText();
+      renderCurrentWordRelations();
     }
     resetCardForm();
     setCardFormMessage("Изменения сохранены.");
@@ -1331,6 +1519,8 @@ els.cardForm.addEventListener("submit", (event) => {
 });
 
 els.cardFormCancel.addEventListener("click", resetCardForm);
+
+els.cardLinkSearch.addEventListener("input", renderLinkSearchResults);
 
 els.cardSearch.addEventListener("input", () => {
   cardListPage = 0;
@@ -1371,6 +1561,20 @@ els.wordReveal.addEventListener("click", () => {
   els.wordReveal.hidden = true;
   els.wordAnswerPanel.hidden = false;
 });
+
+els.wordGraphBack.addEventListener("pointerdown", (event) => event.stopPropagation());
+els.wordGraphBack.addEventListener("click", () => {
+  const previous = graphHistory.pop();
+  if (!previous || previous === currentWord?.id) {
+    closeGraphBrowser();
+    return;
+  }
+  graphBrowseId = previous;
+  renderGraphBrowser();
+});
+
+els.wordGraphClose.addEventListener("pointerdown", (event) => event.stopPropagation());
+els.wordGraphClose.addEventListener("click", closeGraphBrowser);
 
 els.wordGrades.forEach((button) => {
   button.addEventListener("click", () => gradeWord(Number(button.dataset.quality)));
@@ -1434,6 +1638,7 @@ els.reset.addEventListener("click", () => {
 applyMathPreferences();
 syncDeckUi();
 renderStats();
+renderLinkEditor();
 createProblem();
 void loadWordDeck();
 

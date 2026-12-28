@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=13" />
+    <link rel="stylesheet" href="./styles.css?v=14" />
     <title>Считай!</title>
   </head>
   <body>
@@ -123,6 +123,14 @@
                   Русская сторона — по одному варианту в строке
                   <textarea id="card-translations" rows="3" required></textarea>
                 </label>
+                <fieldset class="card-links-editor">
+                  <legend>Подкарточки</legend>
+                  <p class="settings-note">Выберите связанные карточки. Они появятся на обратной стороне и образуют граф.</p>
+                  <div id="card-link-selected" class="card-link-selected"></div>
+                  <label for="card-link-search">Найти подкарточку</label>
+                  <input id="card-link-search" type="search" placeholder="Начните вводить слово или перевод" autocomplete="off" />
+                  <div id="card-link-results" class="card-link-results"></div>
+                </fieldset>
                 <div class="card-form-actions">
                   <button id="card-save" class="small-button" type="submit">Добавить</button>
                   <button id="card-form-cancel" class="small-button secondary" type="button" hidden>Отмена</button>
@@ -256,6 +264,20 @@
         <button id="word-reveal" class="reveal-button" type="button">Показать ответ</button>
         <div id="word-answer-panel" class="word-answer-panel" hidden>
           <div id="word-answer" class="word-answer" aria-live="polite"></div>
+          <section id="word-relations" class="word-relations" hidden>
+            <p>Подкарточки</p>
+            <div id="word-relation-links" class="relation-links"></div>
+          </section>
+          <section id="word-graph-browser" class="word-graph-browser" hidden>
+            <div class="word-graph-toolbar">
+              <button id="word-graph-back" class="small-button secondary" type="button">Назад</button>
+              <button id="word-graph-close" class="small-button secondary" type="button">Закрыть</button>
+            </div>
+            <strong id="word-graph-word" class="word-graph-word"></strong>
+            <p id="word-graph-translations" class="word-graph-translations"></p>
+            <div id="word-graph-children" class="word-graph-group"></div>
+            <div id="word-graph-parents" class="word-graph-group"></div>
+          </section>
           <div class="word-grades" aria-label="Оценить ответ">
             <button type="button" data-quality="0"><span>Не помню</span><small data-grade-interval></small></button>
             <button type="button" data-quality="0.5"><span>Трудно</span><small data-grade-interval></small></button>
@@ -275,8 +297,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=13" defer></script>
-    <script src="./app.js?v=13" defer></script>
-    <script src="./sync.js?v=13" defer></script>
+    <script src="./srs.js?v=14" defer></script>
+    <script src="./app.js?v=14" defer></script>
+    <script src="./sync.js?v=14" defer></script>
   </body>
 </html>
