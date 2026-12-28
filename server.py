@@ -40,6 +40,12 @@ STATIC_FILES = {
 }
 AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
 SHARED_DECK_KEYS = ("wordOverrides", "customWords", "wordLinks")
+CARD_PATCH_FIELDS = {
+    "word", "translations", "d", "frequencyRank", "lemmaConfirmed",
+    "followWithDependencies", "waitForDependencies", "directionOverride",
+    "answerModeOverride", "coursePosition", "markdown", "unresolvedDependencies",
+    "deleted", "custom",
+}
 TRANSLATION_URL = os.environ.get(
     "TRAINER_TRANSLATION_URL",
     "https://api.mymemory.translated.net/get",
@@ -265,8 +271,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
     def suggestion_value(value: object) -> dict | None:
         if not isinstance(value, dict):
             return None
-        word = str(value.get("word", "")).strip()
-        translations = value.get("translations", value.get("suggestedTranslations", []))
+        raw_card = value.get("card")
+        if not isinstance(raw_card, dict):
+            return None
+        card = dict(raw_card or {})
+        word = str(card.get("word", "")).strip()
+        translations = card.get("translations", [])
         if isinstance(translations, str):
             translations = [translations]
         if not word or not isinstance(translations, list):
@@ -276,13 +286,98 @@ class TrainerHandler(BaseHTTPRequestHandler):
         ))[:10]
         if not clean_translations or len(word) > 500:
             return None
+        clean_card = {
+            key: card[key] for key in CARD_PATCH_FIELDS
+            if key in card
+        }
+        clean_card["word"] = word
+        clean_card["translations"] = clean_translations
+        card_id = str(card.get("id", value.get("cardId", ""))).strip() or None
+        if card_id:
+            clean_card["id"] = card_id
+        raw_related = value.get("relatedCards", [])
+        if not isinstance(raw_related, list) or len(raw_related) > 100:
+            return None
+        related = []
+        for related_item in raw_related:
+            if not isinstance(related_item, dict):
+                return None
+            related_id = str(related_item.get("id", "")).strip()
+            related_changes = related_item.get("changes", related_item.get("card", {}))
+            if not related_id or not isinstance(related_changes, dict):
+                return None
+            clean_changes = {
+                key: related_changes[key] for key in CARD_PATCH_FIELDS
+                if key in related_changes
+            }
+            if not clean_changes:
+                return None
+            related.append({
+                "id": related_id,
+                "changes": clean_changes,
+                "links": related_item.get("links") if isinstance(related_item.get("links"), dict) else None,
+            })
+        links = value.get("links") if isinstance(value.get("links"), dict) else None
         return {
             "word": word,
             "translations": clean_translations,
-            "cardId": str(value.get("cardId", "")).strip() or None,
+            "cardId": card_id,
+            "card": clean_card,
+            "relatedCards": related,
+            "links": links,
             "reason": str(value.get("reason", "")).strip()[:2000],
             "source": str(value.get("source", "pet")).strip()[:100],
         }
+
+    @staticmethod
+    def apply_pet_suggestion(connection: sqlite3.Connection, suggestion: dict) -> str:
+        row = connection.execute(
+            "SELECT revision, payload FROM shared_documents WHERE name = 'word-deck'"
+        ).fetchone()
+        payload = json.loads(row["payload"]) if row else {}
+        for key in SHARED_DECK_KEYS:
+            if not isinstance(payload.get(key), dict):
+                payload[key] = {}
+
+        def apply_card(card_id: str | None, changes: dict, links: dict | None = None) -> str:
+            target_id = card_id or f"custom-{secrets.token_urlsafe(12)}"
+            cleaned = {key: changes[key] for key in CARD_PATCH_FIELDS if key in changes}
+            cleaned["id"] = target_id
+            cleaned["updatedAt"] = int(time.time() * 1000)
+            if cleaned.get("custom") is True or target_id in payload["customWords"] or not target_id in payload["wordOverrides"]:
+                payload["customWords"][target_id] = {
+                    **payload["customWords"].get(target_id, {}), **cleaned, "custom": True,
+                }
+            else:
+                payload["wordOverrides"][target_id] = {
+                    **payload["wordOverrides"].get(target_id, {}), **cleaned,
+                }
+            if isinstance(links, dict):
+                payload["wordLinks"][target_id] = {
+                    **payload["wordLinks"].get(target_id, {}),
+                    **{key: links[key] for key in ("childIds", "automaticChildIds", "deleted") if key in links},
+                    "updatedAt": cleaned["updatedAt"],
+                }
+            return target_id
+
+        main_card = suggestion.get("card") or {
+            "word": suggestion["word"], "translations": suggestion["translations"]
+        }
+        apply_card(suggestion.get("cardId"), main_card, suggestion.get("links"))
+        for related in suggestion.get("relatedCards", []):
+            apply_card(related["id"], related["changes"], related.get("links"))
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        now = int(time.time() * 1000)
+        revision = (row["revision"] if row else 0) + 1
+        connection.execute(
+            """
+            INSERT INTO shared_documents(name, revision, payload, updated_at)
+            VALUES ('word-deck', ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET revision = excluded.revision,
+              payload = excluded.payload, updated_at = excluded.updated_at
+            """, (revision, encoded, now),
+        )
+        return encoded
 
     def do_GET(self) -> None:  # noqa: N802
         parsed_path = urlparse(self.path)
@@ -321,11 +416,11 @@ class TrainerHandler(BaseHTTPRequestHandler):
                             "requestBody": {"required": True, "content": {
                                 "application/json": {"schema": {
                                     "type": "object",
-                                    "required": ["word", "translations"],
+                                    "required": ["card"],
                                     "properties": {
-                                        "word": {"type": "string"},
-                                        "translations": {"type": "array", "items": {"type": "string"}},
-                                        "cardId": {"type": "string"},
+                                        "card": {"type": "object", "description": "Полная карточка Trainer: word, translations и настройки карточки"},
+                                        "relatedCards": {"type": "array", "description": "Полные изменения связанных карточек и их links", "items": {"type": "object"}},
+                                        "links": {"type": "object", "description": "Связи главной карточки: childIds и automaticChildIds"},
                                         "reason": {"type": "string"},
                                     },
                                 }},
@@ -520,7 +615,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             if suggestion is None:
                 self.json_response(
                     HTTPStatus.BAD_REQUEST,
-                    {"error": "Ожидаются word и непустой массив translations"},
+            {"error": "Ожидается полная карточка card с word и непустым массивом translations"},
                 )
                 return
             suggestion_id = f"suggestion-{secrets.token_urlsafe(16)}"
@@ -577,6 +672,17 @@ class TrainerHandler(BaseHTTPRequestHandler):
         note = str(value.get("note", "")).strip()[:2000]
         now = int(time.time() * 1000)
         with db() as connection:
+            suggestion_row = connection.execute(
+                "SELECT payload FROM pet_suggestions WHERE id = ? AND status = 'pending'",
+                (match.group(1),),
+            ).fetchone()
+            if not suggestion_row:
+                self.json_response(HTTPStatus.NOT_FOUND, {"error": "Предложение не найдено или уже проверено"})
+                return
+            applied = False
+            if decision == "approve":
+                self.apply_pet_suggestion(connection, json.loads(suggestion_row["payload"]))
+                applied = True
             cursor = connection.execute(
                 "UPDATE pet_suggestions SET status = ?, reviewed_at = ?, review_note = ? WHERE id = ? AND status = 'pending'",
                 (status, now, note, match.group(1)),
@@ -584,7 +690,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             if cursor.rowcount == 0:
                 self.json_response(HTTPStatus.NOT_FOUND, {"error": "Предложение не найдено или уже проверено"})
                 return
-        self.json_response(HTTPStatus.OK, {"ok": True, "id": match.group(1), "status": status})
+        self.json_response(HTTPStatus.OK, {"ok": True, "id": match.group(1), "status": status, "applied": applied})
 
     def do_PUT(self) -> None:  # noqa: N802
         if not self.mutation_origin_allowed():

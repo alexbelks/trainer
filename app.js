@@ -2343,7 +2343,7 @@ async function loadPetSuggestions() {
     const suggestions = Array.isArray(value.suggestions) ? value.suggestions : [];
     els.petSuggestionsList.replaceChildren();
     els.petSuggestionsStatus.textContent = suggestions.length
-      ? `Новых предложений: ${suggestions.length}. Они пока не изменяют словарь.`
+      ? `Новых предложений: ${suggestions.length}. После принятия карточки и связи будут применены.`
       : "Новых предложений нет.";
     suggestions.forEach((suggestion) => {
       const item = document.createElement("article");
