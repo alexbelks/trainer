@@ -1,7 +1,7 @@
 FROM python:3.12-alpine
 
 WORKDIR /app
-COPY server.py index.html styles.css srs.js app.js sync.js words.json irregular-verbs.json manifest.webmanifest icon.svg DATA_SOURCES.md ./
+COPY server.py index.html styles.css srs.js app.js sync.js words.json word-frequency-index.json irregular-verbs.json manifest.webmanifest icon.svg DATA_SOURCES.md ./
 
 RUN adduser -D trainer && mkdir -p /data && chown -R trainer:trainer /app /data
 USER trainer
