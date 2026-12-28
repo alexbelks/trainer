@@ -1,5 +1,15 @@
-const CACHE = "math-trainer-v12";
-const ASSETS = ["./", "./index.html", "./styles.css", "./srs.js", "./app.js", "./sync.js", "./words.json", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "math-trainer-v13";
+const ASSETS = [
+  "./",
+  "./index.html",
+  "./styles.css?v=13",
+  "./srs.js?v=13",
+  "./app.js?v=13",
+  "./sync.js?v=13",
+  "./words.json",
+  "./manifest.webmanifest",
+  "./icon.svg",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
@@ -15,12 +25,32 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  if (new URL(event.request.url).pathname.startsWith("/api/")) return;
-  event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
+  const url = new URL(event.request.url);
+  if (url.pathname.startsWith("/api/") || url.origin !== self.location.origin) return;
+
+  const isNavigation = event.request.mode === "navigate";
+  const isVersionedCode = /\/(styles\.css|srs\.js|app\.js|sync\.js)$/.test(url.pathname);
+  if (isNavigation || isVersionedCode) {
+    event.respondWith(
+      fetch(event.request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      }).catch(async () => (
+        (await caches.match(event.request))
+        || (isNavigation ? caches.match("./index.html") : undefined)
+      )),
+    );
+    return;
+  }
+
+  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
+    if (response.ok) {
       const copy = response.clone();
       caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-      return response;
-    }).catch(() => caches.match("./index.html")))
-  );
+    }
+    return response;
+  })));
 });
