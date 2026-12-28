@@ -6,7 +6,7 @@
     {"base":"arise","past":"arose","participle":"arisen","translation":"возникать; подниматься"},
     {"base":"awake","past":"awoke/awaked","participle":"awoken/awaked","translation":"просыпаться; будить"},
     {"base":"backslide","past":"backslid","participle":"backslidden/backslid","translation":"отступать; возвращаться к плохому"},
-    {"base":"be","past":"was/were","participle":"been","translation":"быть"},
+    {"base":"be","present":"am/is/are","past":"was/were","participle":"been","translation":"быть"},
     {"base":"bear","past":"bore","participle":"borne/born","translation":"нести; выносить; рождать"},
     {"base":"beat","past":"beat","participle":"beaten","translation":"бить; побеждать"},
     {"base":"become","past":"became","participle":"become","translation":"становиться"},

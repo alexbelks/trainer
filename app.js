@@ -24,6 +24,8 @@ const els = {
   cardWord: document.querySelector("#card-word"),
   cardTranslations: document.querySelector("#card-translations"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
+  cardDependencyStatus: document.querySelector("#card-dependency-status"),
+  cardWaitDependencies: document.querySelector("#card-wait-dependencies"),
   cardLinkSearch: document.querySelector("#card-link-search"),
   cardLinkResults: document.querySelector("#card-link-results"),
   cardSave: document.querySelector("#card-save"),
@@ -208,6 +210,8 @@ let pausedAt = null;
 let pausedDuration = 0;
 let cardListPage = 0;
 let editingChildIds = [];
+let editingAutoChildIds = [];
+let editingMissingDependencies = [];
 let graphBrowseId = null;
 let graphHistory = [];
 
@@ -422,6 +426,18 @@ function effectiveTranslations(card) {
   return override?.translations?.length ? override.translations : (card?.translations || []);
 }
 
+function waitsForDependencies(card) {
+  const override = wordOverrides[card?.id];
+  if (typeof override?.waitForDependencies === "boolean") return override.waitForDependencies;
+  return card?.waitForDependencies === true;
+}
+
+function unresolvedDependencies(card) {
+  const override = wordOverrides[card?.id];
+  if (Array.isArray(override?.unresolvedDependencies)) return override.unresolvedDependencies;
+  return Array.isArray(card?.unresolvedDependencies) ? card.unresolvedDependencies : [];
+}
+
 function parseTranslations(value) {
   return [...new Set(String(value).split(/\r?\n/).map((item) => item.trim()).filter(Boolean))];
 }
@@ -505,10 +521,12 @@ function installIrregularVerbs(deck, irregularData) {
     }
 
     const formsId = `irr-forms-${key.replace(/[^a-z0-9]+/g, "-")}`;
+    const present = String(verb.present || "").trim();
+    const infinitiveForms = present ? `${base}/${present}` : base;
     deck.words.push({
       id: formsId,
       rank: parent.rank,
-      word: `${base} → ${past} → ${participle}`,
+      word: `${infinitiveForms} → ${past} → ${participle}`,
       translations: [verb.translation || effectiveTranslations(parent)[0] || "формы неправильного глагола"],
       translationProbabilities: [null],
       frequency: parent.frequency || 0,
@@ -608,10 +626,31 @@ function saveCustomWords() {
   notifyLocalDataChanged();
 }
 
+function dependencyHasAppeared(card, ownerId) {
+  if (srsData.states[wordStateKey(card)]) return true;
+  if (!card.subcardOnly) return false;
+  return parentCardsFor(card.id).some((parent) => (
+    parent.id !== ownerId && !parent.subcardOnly && srsData.states[wordStateKey(parent)]
+  ));
+}
+
+function dependenciesReady(card) {
+  if (!waitsForDependencies(card)) return true;
+  if (unresolvedDependencies(card).length) return false;
+  const dependencies = childCardsFor(card.id);
+  return dependencies.every((dependency) => dependencyHasAppeared(dependency, card.id));
+}
+
 function pickWordCard() {
-  const cards = trainableWordCards();
+  const cards = trainableWordCards().filter((card) => (
+    srsData.states[wordStateKey(card)] || dependenciesReady(card)
+  ));
   if (!cards.length) return null;
   const now = Date.now();
+  const newlyUnlocked = cards.find((card) => (
+    !srsData.states[wordStateKey(card)] && waitsForDependencies(card) && childIdsFor(card.id).length > 0
+  ));
+  if (newlyUnlocked) return newlyUnlocked;
   const due = cards
     .map((card) => ({ card, state: srsData.states[wordStateKey(card)] }))
     .filter((item) => item.state?.due <= now && item.card.id !== currentWord?.id)
@@ -719,10 +758,56 @@ function resetCardForm() {
   els.cardForm.reset();
   els.cardEditId.value = "";
   editingChildIds = [];
+  editingAutoChildIds = [];
+  editingMissingDependencies = [];
+  els.cardWaitDependencies.checked = true;
   els.cardFormTitle.textContent = "Добавить карточку";
   els.cardSave.textContent = "Добавить";
   els.cardFormCancel.hidden = true;
   setCardFormMessage();
+  renderLinkEditor();
+  updateAutomaticDependencies();
+}
+
+function englishTokens(value) {
+  return [...new Set((normalizeWordAnswer(value).match(/[a-z]+(?:'[a-z]+)?/g) || []))];
+}
+
+function cardEnglishTokens(card) {
+  return englishTokens(effectiveWord(card));
+}
+
+function findAutomaticDependency(token, editingId) {
+  const cards = allWordCards().filter((card) => card.id !== editingId);
+  return cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === token)
+    || cards.find((card) => card.subcardOnly && cardEnglishTokens(card).includes(token))
+    || null;
+}
+
+function updateAutomaticDependencies() {
+  if (!wordDeck) return;
+  const tokens = englishTokens(els.cardWord.value);
+  const previousAuto = new Set(editingAutoChildIds);
+  const manualIds = editingChildIds.filter((id) => !previousAuto.has(id));
+  const found = [];
+  const missing = [];
+  if (tokens.length > 1) {
+    tokens.forEach((token) => {
+      const card = findAutomaticDependency(token, els.cardEditId.value);
+      if (card) found.push(card.id);
+      else missing.push(token);
+    });
+  }
+  editingAutoChildIds = [...new Set(found)];
+  editingMissingDependencies = [...new Set(missing)];
+  editingChildIds = [...new Set([...manualIds, ...editingAutoChildIds])];
+  if (tokens.length <= 1) {
+    els.cardDependencyStatus.textContent = "Для фразы зависимости будут найдены автоматически.";
+  } else if (editingMissingDependencies.length) {
+    els.cardDependencyStatus.textContent = `Не найдены: ${editingMissingDependencies.join(", ")}. Карточка будет ждать, пока вы их не добавите.`;
+  } else {
+    els.cardDependencyStatus.textContent = `Автоматически найдено зависимостей: ${editingAutoChildIds.length}.`;
+  }
   renderLinkEditor();
 }
 
@@ -775,8 +860,44 @@ function renderLinkSearchResults() {
 }
 
 function persistCardLinks(cardId, updatedAt = Date.now()) {
-  wordLinks[cardId] = { childIds: [...new Set(editingChildIds)].filter((id) => id !== cardId), updatedAt };
+  const createsCycle = (childId, visited = new Set()) => {
+    if (childId === cardId) return true;
+    if (visited.has(childId)) return false;
+    visited.add(childId);
+    return childIdsFor(childId).some((nextId) => createsCycle(nextId, visited));
+  };
+  wordLinks[cardId] = {
+    childIds: [...new Set(editingChildIds)].filter((id) => id !== cardId && !createsCycle(id)),
+    updatedAt,
+  };
   saveWordLinks();
+}
+
+function resolveWaitingCustomCards() {
+  const now = Date.now();
+  let wordsChanged = false;
+  let linksChanged = false;
+  Object.values(customWords).forEach((card) => {
+    if (!card || card.deleted || !card.unresolvedDependencies?.length) return;
+    const resolvedIds = [];
+    const remaining = [];
+    card.unresolvedDependencies.forEach((token) => {
+      const dependency = findAutomaticDependency(token, card.id);
+      if (dependency) resolvedIds.push(dependency.id);
+      else remaining.push(token);
+    });
+    if (!resolvedIds.length) return;
+    customWords[card.id] = { ...card, unresolvedDependencies: remaining, updatedAt: now };
+    const existing = customChildIdsFor(card.id);
+    wordLinks[card.id] = {
+      childIds: [...new Set([...existing, ...resolvedIds])],
+      updatedAt: now,
+    };
+    wordsChanged = true;
+    linksChanged = true;
+  });
+  if (wordsChanged) saveCustomWords();
+  if (linksChanged) saveWordLinks();
 }
 
 function beginCardEdit(cardId) {
@@ -784,14 +905,18 @@ function beginCardEdit(cardId) {
   if (!card) return;
   els.cardEditId.value = card.id;
   editingChildIds = customChildIdsFor(card.id);
+  editingAutoChildIds = [];
+  editingMissingDependencies = [];
   els.cardWord.value = effectiveWord(card);
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
+  els.cardWaitDependencies.checked = waitsForDependencies(card);
   els.cardFormTitle.textContent = "Изменить карточку";
   els.cardSave.textContent = "Сохранить";
   els.cardFormCancel.hidden = false;
   setCardFormMessage();
   els.cardLinkSearch.value = "";
   renderLinkEditor();
+  updateAutomaticDependencies();
   renderLinkSearchResults();
   els.cardManager.open = true;
   els.cardWord.focus();
@@ -811,7 +936,10 @@ function createCardListItem(card) {
   const state = srsData.states[wordStateKey(card)];
   const linkCount = childIdsFor(card.id).length;
   const cardKind = card.irregularForms ? "Формы глагола" : (card.custom ? "Своя карточка" : `№ ${card.rank}`);
-  meta.textContent = `${cardKind} · ${card.subcardOnly ? "подкарточка" : (state ? "уже изучается" : "новая")} · связей: ${linkCount}`;
+  const learningStatus = card.subcardOnly
+    ? "подкарточка"
+    : (state ? "уже изучается" : (dependenciesReady(card) ? "новая" : "ожидает зависимости"));
+  meta.textContent = `${cardKind} · ${learningStatus} · связей: ${linkCount}`;
   text.append(word, translations, meta);
 
   const actions = document.createElement("div");
@@ -1511,7 +1639,7 @@ els.wordEditor.addEventListener("submit", (event) => {
     saveCustomWords();
     currentWord = customWords[currentWord.id];
   } else {
-    wordOverrides[currentWord.id] = { word, translations, updatedAt: now };
+    wordOverrides[currentWord.id] = { ...(wordOverrides[currentWord.id] || {}), word, translations, updatedAt: now };
     saveWordOverrides();
   }
   renderCurrentWordText();
@@ -1540,8 +1668,11 @@ els.wordEditorCancel.addEventListener("click", () => {
 
 els.cardForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  updateAutomaticDependencies();
   const word = els.cardWord.value.trim();
   const translations = parseTranslations(els.cardTranslations.value);
+  const waitForDependencies = els.cardWaitDependencies.checked;
+  const missingDependencies = [...editingMissingDependencies];
   if (!word || !translations.length) {
     setCardFormMessage("Заполните английскую и русскую стороны.", true);
     return;
@@ -1558,13 +1689,18 @@ els.cardForm.addEventListener("submit", (event) => {
       translations,
       d: 1,
       custom: true,
+      waitForDependencies,
+      unresolvedDependencies: missingDependencies,
       createdAt: now,
       updatedAt: now,
     };
     saveCustomWords();
     persistCardLinks(id, now);
+    resolveWaitingCustomCards();
     resetCardForm();
-    setCardFormMessage("Карточка добавлена и появится в обучении.");
+    setCardFormMessage(missingDependencies.length
+      ? `Карточка добавлена, но ждёт зависимостей: ${missingDependencies.join(", ")}.`
+      : "Карточка добавлена и появится в обучении.");
   } else {
     const card = findWordCard(cardId);
     if (!card) {
@@ -1572,10 +1708,24 @@ els.cardForm.addEventListener("submit", (event) => {
       return;
     }
     if (card.custom) {
-      customWords[card.id] = { ...card, word, translations, updatedAt: now };
+      customWords[card.id] = {
+        ...card,
+        word,
+        translations,
+        waitForDependencies,
+        unresolvedDependencies: missingDependencies,
+        updatedAt: now,
+      };
       saveCustomWords();
     } else {
-      wordOverrides[card.id] = { word, translations, updatedAt: now };
+      wordOverrides[card.id] = {
+        ...(wordOverrides[card.id] || {}),
+        word,
+        translations,
+        waitForDependencies,
+        unresolvedDependencies: missingDependencies,
+        updatedAt: now,
+      };
       saveWordOverrides();
     }
     persistCardLinks(card.id, now);
@@ -1594,6 +1744,7 @@ els.cardForm.addEventListener("submit", (event) => {
 els.cardFormCancel.addEventListener("click", resetCardForm);
 
 els.cardLinkSearch.addEventListener("input", renderLinkSearchResults);
+els.cardWord.addEventListener("input", updateAutomaticDependencies);
 
 els.cardSearch.addEventListener("input", () => {
   cardListPage = 0;

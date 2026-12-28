@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=15" />
+    <link rel="stylesheet" href="./styles.css?v=16" />
     <title>Считай!</title>
   </head>
   <body>
@@ -125,12 +125,17 @@
                 </label>
                 <fieldset class="card-links-editor">
                   <legend>Подкарточки</legend>
-                  <p class="settings-note">Выберите связанные карточки. Они появятся на обратной стороне и образуют граф.</p>
+                  <p class="settings-note">Слова из фразы находятся автоматически. Неизвестные зависимости можно добавить вручную.</p>
                   <div id="card-link-selected" class="card-link-selected"></div>
+                  <p id="card-dependency-status" class="settings-note" aria-live="polite"></p>
                   <label for="card-link-search">Найти подкарточку</label>
                   <input id="card-link-search" type="search" placeholder="Начните вводить слово или перевод" autocomplete="off" />
                   <div id="card-link-results" class="card-link-results"></div>
                 </fieldset>
+                <label class="toggle-row card-dependency-toggle">
+                  <input id="card-wait-dependencies" type="checkbox" checked />
+                  Показывать карточку только после первого прохождения всех зависимостей
+                </label>
                 <div class="card-form-actions">
                   <button id="card-save" class="small-button" type="submit">Добавить</button>
                   <button id="card-form-cancel" class="small-button secondary" type="button" hidden>Отмена</button>
@@ -297,8 +302,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=15" defer></script>
-    <script src="./app.js?v=15" defer></script>
-    <script src="./sync.js?v=15" defer></script>
+    <script src="./srs.js?v=16" defer></script>
+    <script src="./app.js?v=16" defer></script>
+    <script src="./sync.js?v=16" defer></script>
   </body>
 </html>
