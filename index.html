@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=16" />
+    <link rel="stylesheet" href="./styles.css?v=19" />
     <title>Считай!</title>
   </head>
   <body>
@@ -118,6 +118,11 @@
                 <label>
                   Английская сторона
                   <input id="card-word" type="text" autocomplete="off" required />
+                </label>
+                <p id="card-word-analysis" class="settings-note" aria-live="polite"></p>
+                <label id="card-confirm-lemma-row" class="toggle-row card-lemma-confirm" hidden>
+                  <input id="card-confirm-lemma" type="checkbox" />
+                  <span id="card-confirm-lemma-text">Считать введённое слово основной формой</span>
                 </label>
                 <label>
                   Русская сторона — по одному варианту в строке
@@ -302,8 +307,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=16" defer></script>
-    <script src="./app.js?v=16" defer></script>
-    <script src="./sync.js?v=16" defer></script>
+    <script src="./srs.js?v=19" defer></script>
+    <script src="./app.js?v=19" defer></script>
+    <script src="./sync.js?v=19" defer></script>
   </body>
 </html>

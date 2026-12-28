@@ -22,6 +22,10 @@ const els = {
   cardFormTitle: document.querySelector("#card-form-title"),
   cardEditId: document.querySelector("#card-edit-id"),
   cardWord: document.querySelector("#card-word"),
+  cardWordAnalysis: document.querySelector("#card-word-analysis"),
+  cardConfirmLemmaRow: document.querySelector("#card-confirm-lemma-row"),
+  cardConfirmLemma: document.querySelector("#card-confirm-lemma"),
+  cardConfirmLemmaText: document.querySelector("#card-confirm-lemma-text"),
   cardTranslations: document.querySelector("#card-translations"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
   cardDependencyStatus: document.querySelector("#card-dependency-status"),
@@ -197,6 +201,10 @@ let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
   updatedAt: 0,
 });
 let wordDeck = null;
+let wordFrequencyRanks = new Map();
+let knownWordLemmas = new Set();
+let wordFormLemmas = new Map();
+let wordFrequencyIndexReady = false;
 let currentWord = null;
 let currentWordDirection = "english-first";
 let pendingWordQuality = null;
@@ -214,6 +222,7 @@ let editingAutoChildIds = [];
 let editingMissingDependencies = [];
 let graphBrowseId = null;
 let graphHistory = [];
+let lastAnalyzedCardWord = "";
 
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const digitCount = (value) => String(Math.abs(value)).length;
@@ -448,12 +457,44 @@ function activeCustomWords() {
     .sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0));
 }
 
+function frequencyRankForWord(word) {
+  return wordFrequencyRanks.get(normalizeWordAnswer(word)) || null;
+}
+
+function isSingleEnglishWord(word) {
+  return englishTokens(word).length === 1 && normalizeWordAnswer(word) === englishTokens(word)[0];
+}
+
+function customCardDeckPosition(card) {
+  if (!isSingleEnglishWord(effectiveWord(card))) return Number.POSITIVE_INFINITY;
+  const frequencyRank = Number(card.frequencyRank) || frequencyRankForWord(effectiveWord(card));
+  if (!frequencyRank || !wordDeck) return Number.POSITIVE_INFINITY;
+  let position = 0;
+  wordDeck.words.forEach((builtIn) => {
+    if (builtIn.subcardOnly) return;
+    const builtInFrequencyRank = frequencyRankForWord(effectiveWord(builtIn));
+    if (builtInFrequencyRank && builtInFrequencyRank <= frequencyRank) position += 1;
+  });
+  return position + 0.5;
+}
+
+function cardDeckPosition(card) {
+  if (card.custom) return customCardDeckPosition(card);
+  return Number(card.rank) || Number.POSITIVE_INFINITY;
+}
+
 function allWordCards() {
-  return [...activeCustomWords(), ...(wordDeck?.words || [])];
+  return [...(wordDeck?.words || []), ...activeCustomWords()].sort((left, right) => {
+    const positionDifference = cardDeckPosition(left) - cardDeckPosition(right);
+    if (Number.isFinite(positionDifference) && positionDifference !== 0) return positionDifference;
+    if (left.custom !== right.custom) return left.custom ? 1 : -1;
+    if (left.subcardOnly !== right.subcardOnly) return left.subcardOnly ? 1 : -1;
+    return (left.createdAt || left.rank || 0) - (right.createdAt || right.rank || 0);
+  });
 }
 
 function trainableWordCards() {
-  return allWordCards().filter((card) => !card.subcardOnly);
+  return allWordCards().filter((card) => !card.subcardOnly || card.irregularForms);
 }
 
 function findWordCard(cardId) {
@@ -534,6 +575,7 @@ function installIrregularVerbs(deck, irregularData) {
       d: 1,
       subcardOnly: true,
       irregularForms: true,
+      waitForDependencies: true,
     });
     builtInWordLinks[parent.id] = [...new Set([...(builtInWordLinks[parent.id] || []), formsId])];
   });
@@ -628,16 +670,25 @@ function saveCustomWords() {
 
 function dependencyHasAppeared(card, ownerId) {
   if (srsData.states[wordStateKey(card)]) return true;
+  if (card.irregularForms) return false;
   if (!card.subcardOnly) return false;
   return parentCardsFor(card.id).some((parent) => (
     parent.id !== ownerId && !parent.subcardOnly && srsData.states[wordStateKey(parent)]
   ));
 }
 
+function dependencyCardsForWaiting(card) {
+  if (!card.irregularForms) return childCardsFor(card.id);
+  return Object.entries(builtInWordLinks)
+    .filter(([, childIds]) => childIds.includes(card.id))
+    .map(([parentId]) => findWordCard(parentId))
+    .filter(Boolean);
+}
+
 function dependenciesReady(card) {
   if (!waitsForDependencies(card)) return true;
   if (unresolvedDependencies(card).length) return false;
-  const dependencies = childCardsFor(card.id);
+  const dependencies = dependencyCardsForWaiting(card);
   return dependencies.every((dependency) => dependencyHasAppeared(dependency, card.id));
 }
 
@@ -648,7 +699,9 @@ function pickWordCard() {
   if (!cards.length) return null;
   const now = Date.now();
   const newlyUnlocked = cards.find((card) => (
-    !srsData.states[wordStateKey(card)] && waitsForDependencies(card) && childIdsFor(card.id).length > 0
+    !srsData.states[wordStateKey(card)]
+      && waitsForDependencies(card)
+      && dependencyCardsForWaiting(card).length > 0
   ));
   if (newlyUnlocked) return newlyUnlocked;
   const due = cards
@@ -665,7 +718,7 @@ function pickWordCard() {
 }
 
 function shouldTypeWordAnswer() {
-  if (wordAnswerMode === "cards") return false;
+  if (wordAnswerMode === "cards" || currentWord?.irregularForms) return false;
   return wordAnswerMode === "always-input" || currentWordDirection === "russian-first";
 }
 
@@ -764,13 +817,86 @@ function resetCardForm() {
   els.cardFormTitle.textContent = "Добавить карточку";
   els.cardSave.textContent = "Добавить";
   els.cardFormCancel.hidden = true;
+  lastAnalyzedCardWord = "";
   setCardFormMessage();
   renderLinkEditor();
   updateAutomaticDependencies();
+  updateCardWordAnalysis();
 }
 
 function englishTokens(value) {
   return [...new Set((normalizeWordAnswer(value).match(/[a-z]+(?:'[a-z]+)?/g) || []))];
+}
+
+function analyzeCardWord(value, editingId = "") {
+  const normalized = normalizeWordAnswer(value);
+  const tokens = englishTokens(value);
+  if (!normalized || tokens.length !== 1 || normalized !== tokens[0]) {
+    return { kind: normalized ? "phrase" : "empty", entered: normalized };
+  }
+  const entered = tokens[0];
+  const mappedLemma = wordFormLemmas.get(entered);
+  const isKnownLemma = knownWordLemmas.has(entered);
+  const lemma = mappedLemma || entered;
+  const existing = allWordCards().find((card) => (
+    card.id !== editingId
+      && !card.subcardOnly
+      && normalizeWordAnswer(effectiveWord(card)) === lemma
+  )) || null;
+  return {
+    kind: mappedLemma ? "form" : (isKnownLemma ? "lemma" : "unknown"),
+    entered,
+    lemma,
+    existing,
+    frequencyRank: frequencyRankForWord(lemma) || frequencyRankForWord(entered),
+    needsConfirmation: !isKnownLemma && !mappedLemma,
+  };
+}
+
+function formatFrequencyRank(rank) {
+  return rank ? `примерно № ${rank.toLocaleString("ru-RU")} в wordfreq` : "частота в первых 100 000 словах не найдена";
+}
+
+function updateCardWordAnalysis() {
+  if (!els.cardWordAnalysis) return;
+  const normalized = normalizeWordAnswer(els.cardWord.value);
+  if (normalized !== lastAnalyzedCardWord) {
+    els.cardConfirmLemma.checked = false;
+    lastAnalyzedCardWord = normalized;
+  }
+  els.cardConfirmLemmaRow.hidden = true;
+  if (!normalized) {
+    els.cardWordAnalysis.textContent = "Для одиночного слова будет проверена основная форма и частотность.";
+    return;
+  }
+  if (els.cardEditId.value) {
+    els.cardWordAnalysis.textContent = "При редактировании написание сохраняется без автоматической замены.";
+    return;
+  }
+  const analysis = analyzeCardWord(els.cardWord.value);
+  if (analysis.kind === "phrase") {
+    els.cardWordAnalysis.textContent = "Фраза появится после прохождения найденных зависимостей; частотная позиция для неё не применяется.";
+    return;
+  }
+  if (!wordFrequencyIndexReady) {
+    els.cardWordAnalysis.textContent = "Индекс основных форм и частотности загружается…";
+    return;
+  }
+  if (analysis.kind === "form") {
+    els.cardWordAnalysis.textContent = analysis.existing
+      ? `«${analysis.entered}» — форма «${analysis.lemma}»; такая карточка уже есть.`
+      : `«${analysis.entered}» будет добавлено как «${analysis.lemma}» · ${formatFrequencyRank(analysis.frequencyRank)}.`;
+    return;
+  }
+  if (analysis.kind === "lemma") {
+    els.cardWordAnalysis.textContent = analysis.existing
+      ? `Основная форма «${analysis.lemma}» уже есть в колоде.`
+      : `Основная форма найдена · ${formatFrequencyRank(analysis.frequencyRank)}.`;
+    return;
+  }
+  els.cardConfirmLemmaRow.hidden = false;
+  els.cardConfirmLemmaText.textContent = `Считать «${analysis.entered}» основной формой`;
+  els.cardWordAnalysis.textContent = `${formatFrequencyRank(analysis.frequencyRank)}. Основная форма не найдена — подтвердите слово вручную.`;
 }
 
 function cardEnglishTokens(card) {
@@ -785,7 +911,10 @@ function findAutomaticDependency(token, editingId) {
 }
 
 function updateAutomaticDependencies() {
-  if (!wordDeck) return;
+  if (!wordDeck) {
+    els.cardDependencyStatus.textContent = "Словарь загружается — зависимости появятся автоматически.";
+    return;
+  }
   const tokens = englishTokens(els.cardWord.value);
   const previousAuto = new Set(editingAutoChildIds);
   const manualIds = editingChildIds.filter((id) => !previousAuto.has(id));
@@ -817,11 +946,18 @@ function renderLinkEditor() {
   editingChildIds.forEach((cardId) => {
     const card = findWordCard(cardId);
     if (!card) return;
-    els.cardLinkSelected.append(createRelationButton(card, () => {
+    const automatic = editingAutoChildIds.includes(cardId);
+    const chip = createRelationButton(card, () => {
+      if (automatic) return;
       editingChildIds = editingChildIds.filter((id) => id !== cardId);
       renderLinkEditor();
       renderLinkSearchResults();
-    }, true));
+    }, !automatic);
+    if (automatic) {
+      chip.classList.add("automatic");
+      chip.title = "Найдена автоматически из английского текста";
+    }
+    els.cardLinkSelected.append(chip);
   });
   if (!editingChildIds.length) {
     const empty = document.createElement("span");
@@ -919,6 +1055,8 @@ function beginCardEdit(cardId) {
   updateAutomaticDependencies();
   renderLinkSearchResults();
   els.cardManager.open = true;
+  lastAnalyzedCardWord = normalizeWordAnswer(els.cardWord.value);
+  updateCardWordAnalysis();
   els.cardWord.focus();
   els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
@@ -936,10 +1074,13 @@ function createCardListItem(card) {
   const state = srsData.states[wordStateKey(card)];
   const linkCount = childIdsFor(card.id).length;
   const cardKind = card.irregularForms ? "Формы глагола" : (card.custom ? "Своя карточка" : `№ ${card.rank}`);
-  const learningStatus = card.subcardOnly
+  const frequencyMeta = card.custom && isSingleEnglishWord(effectiveWord(card))
+    ? ` · ${formatFrequencyRank(Number(card.frequencyRank) || frequencyRankForWord(effectiveWord(card)))}`
+    : "";
+  const learningStatus = card.subcardOnly && !card.irregularForms
     ? "подкарточка"
     : (state ? "уже изучается" : (dependenciesReady(card) ? "новая" : "ожидает зависимости"));
-  meta.textContent = `${cardKind} · ${learningStatus} · связей: ${linkCount}`;
+  meta.textContent = `${cardKind}${frequencyMeta} · ${learningStatus} · связей: ${linkCount}`;
   text.append(word, translations, meta);
 
   const actions = document.createElement("div");
@@ -1042,7 +1183,13 @@ function createWordCard() {
   renderCurrentWordText();
   renderCurrentWordRelations();
   const isNew = !srsData.states[wordStateKey(currentWord)];
-  const position = currentWord.custom ? "Своя карточка" : `№ ${currentWord.rank} из ${trainableWordCards().length}`;
+  const position = currentWord.irregularForms
+    ? "Три формы неправильного глагола"
+    : (currentWord.custom
+      ? (isSingleEnglishWord(effectiveWord(currentWord))
+        ? `Своя карточка · ${formatFrequencyRank(Number(currentWord.frequencyRank) || frequencyRankForWord(effectiveWord(currentWord)))}`
+        : "Своя карточка")
+      : `№ ${currentWord.rank} из ${trainableWordCards().length}`);
   els.wordRank.textContent = `${position} · ${isNew ? "новая" : "повторение"}`;
   els.wordReveal.disabled = false;
   els.wordEdit.hidden = false;
@@ -1351,9 +1498,21 @@ function syncDeckUi() {
 
 async function loadWordDeck() {
   try {
-    const wordsResponse = await fetch("./words.json");
+    const [wordsResponse, frequencyResponse] = await Promise.all([
+      fetch("./words.json"),
+      fetch("./word-frequency-index.json").catch(() => null),
+    ]);
     if (!wordsResponse.ok) throw new Error(`words.json: HTTP ${wordsResponse.status}`);
     wordDeck = await wordsResponse.json();
+    if (frequencyResponse?.ok) {
+      const frequencyIndex = await frequencyResponse.json();
+      wordFrequencyRanks = new Map((frequencyIndex.words || []).map((word, index) => [normalizeWordAnswer(word), index + 1]));
+      knownWordLemmas = new Set((frequencyIndex.lemmas || []).map(normalizeWordAnswer));
+      wordFormLemmas = new Map(Object.entries(frequencyIndex.forms || {}).map(([form, lemma]) => [normalizeWordAnswer(form), normalizeWordAnswer(lemma)]));
+      wordFrequencyIndexReady = true;
+    } else if (frequencyResponse) {
+      console.warn(`word-frequency-index.json: HTTP ${frequencyResponse.status}`);
+    }
     try {
       const irregularResponse = await fetch("./irregular-verbs.json");
       if (!irregularResponse.ok) throw new Error(`HTTP ${irregularResponse.status}`);
@@ -1364,6 +1523,8 @@ async function loadWordDeck() {
     renderCardList();
     renderLinkEditor();
     renderLinkSearchResults();
+    updateAutomaticDependencies();
+    updateCardWordAnalysis();
     if (activeDeckId === WORD_DECK_ID) createWordCard();
   } catch (error) {
     els.wordPrompt.textContent = "Не удалось загрузить колоду";
@@ -1635,7 +1796,13 @@ els.wordEditor.addEventListener("submit", (event) => {
   }
   const now = Date.now();
   if (currentWord.custom) {
-    customWords[currentWord.id] = { ...currentWord, word, translations, updatedAt: now };
+    customWords[currentWord.id] = {
+      ...currentWord,
+      word,
+      translations,
+      frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
+      updatedAt: now,
+    };
     saveCustomWords();
     currentWord = customWords[currentWord.id];
   } else {
@@ -1669,7 +1836,7 @@ els.wordEditorCancel.addEventListener("click", () => {
 els.cardForm.addEventListener("submit", (event) => {
   event.preventDefault();
   updateAutomaticDependencies();
-  const word = els.cardWord.value.trim();
+  let word = els.cardWord.value.trim();
   const translations = parseTranslations(els.cardTranslations.value);
   const waitForDependencies = els.cardWaitDependencies.checked;
   const missingDependencies = [...editingMissingDependencies];
@@ -1679,6 +1846,27 @@ els.cardForm.addEventListener("submit", (event) => {
   }
   const now = Date.now();
   const cardId = els.cardEditId.value;
+  let frequencyRank = frequencyRankForWord(word);
+  let normalizationNotice = "";
+  if (!cardId && isSingleEnglishWord(word)) {
+    if (!wordFrequencyIndexReady) {
+      setCardFormMessage("Индекс основных форм ещё не загрузился. Попробуйте ещё раз через несколько секунд.", true);
+      return;
+    }
+    const analysis = analyzeCardWord(word);
+    if (analysis.existing) {
+      const formNotice = analysis.kind === "form" ? `«${analysis.entered}» — это форма «${analysis.lemma}». ` : "";
+      setCardFormMessage(`${formNotice}Карточка «${effectiveWord(analysis.existing)}» уже есть в колоде.`, true);
+      return;
+    }
+    if (analysis.needsConfirmation && !els.cardConfirmLemma.checked) {
+      setCardFormMessage("Основная форма не найдена. Подтвердите, что введённое слово уже является основной формой.", true);
+      return;
+    }
+    word = analysis.lemma;
+    frequencyRank = analysis.frequencyRank;
+    if (analysis.kind === "form") normalizationNotice = ` Форма «${analysis.entered}» сохранена как «${analysis.lemma}».`;
+  }
   if (!cardId) {
     const id = typeof crypto.randomUUID === "function"
       ? `custom-${crypto.randomUUID()}`
@@ -1689,6 +1877,8 @@ els.cardForm.addEventListener("submit", (event) => {
       translations,
       d: 1,
       custom: true,
+      frequencyRank,
+      lemmaConfirmed: isSingleEnglishWord(word),
       waitForDependencies,
       unresolvedDependencies: missingDependencies,
       createdAt: now,
@@ -1700,7 +1890,7 @@ els.cardForm.addEventListener("submit", (event) => {
     resetCardForm();
     setCardFormMessage(missingDependencies.length
       ? `Карточка добавлена, но ждёт зависимостей: ${missingDependencies.join(", ")}.`
-      : "Карточка добавлена и появится в обучении.");
+      : `Карточка добавлена и появится в обучении.${normalizationNotice}`);
   } else {
     const card = findWordCard(cardId);
     if (!card) {
@@ -1712,6 +1902,7 @@ els.cardForm.addEventListener("submit", (event) => {
         ...card,
         word,
         translations,
+        frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
         waitForDependencies,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
@@ -1744,7 +1935,15 @@ els.cardForm.addEventListener("submit", (event) => {
 els.cardFormCancel.addEventListener("click", resetCardForm);
 
 els.cardLinkSearch.addEventListener("input", renderLinkSearchResults);
-els.cardWord.addEventListener("input", updateAutomaticDependencies);
+function updateCardWordEditors() {
+  updateAutomaticDependencies();
+  updateCardWordAnalysis();
+}
+
+els.cardWord.addEventListener("input", updateCardWordEditors);
+els.cardWord.addEventListener("change", updateCardWordEditors);
+els.cardWord.addEventListener("focus", updateCardWordEditors);
+els.cardConfirmLemma.addEventListener("change", () => setCardFormMessage());
 
 els.cardSearch.addEventListener("input", () => {
   cardListPage = 0;

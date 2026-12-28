@@ -155,6 +155,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .card-form .toggle-row { display: flex; grid-template-columns: none; align-items: flex-start; }
 .card-form .toggle-row input { width: auto; min-height: 0; margin-top: 3px; }
 .card-dependency-toggle { font-size: .9rem; }
+.card-lemma-confirm { padding: 10px 12px; border: 1px solid #d6ccef; border-radius: 12px; background: #fff; font-size: .9rem; }
 .card-form-actions, .card-pagination, .card-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .card-links-editor { display: grid; gap: 9px; padding-top: 6px; }
 .card-links-editor legend { margin-bottom: 0; }
@@ -169,6 +170,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 }
 .relation-chip:hover, .relation-chip:focus-visible { border-color: #6750a4; background: #ebe4ff; }
 .relation-chip.removable { background: #fff; }
+.relation-chip.automatic { border-style: solid; background: #e7f4ec; color: #23633f; cursor: default; }
 .card-list-tools .settings-note { margin-top: 2px; font-weight: 400; }
 .card-list { display: grid; gap: 8px; }
 .card-list-item {

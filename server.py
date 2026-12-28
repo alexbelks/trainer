@@ -30,7 +30,7 @@ SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_BODY = 5 * 1024 * 1024
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 STATIC_FILES = {
-    "index.html", "styles.css", "srs.js", "app.js", "sync.js", "words.json", "irregular-verbs.json",
+    "index.html", "styles.css", "srs.js", "app.js", "sync.js", "words.json", "word-frequency-index.json", "irregular-verbs.json",
     "manifest.webmanifest", "icon.svg", "DATA_SOURCES.md",
 }
 AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
