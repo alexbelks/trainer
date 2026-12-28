@@ -187,6 +187,7 @@ let preferencesUpdatedAt = Number(localStorage.getItem(PREFERENCES_META_STORAGE_
 let wordOverrides = loadStored(WORD_OVERRIDES_STORAGE_KEY, {});
 let customWords = loadStored(CUSTOM_WORDS_STORAGE_KEY, {});
 let wordLinks = loadStored(WORD_LINKS_STORAGE_KEY, {});
+let builtInWordLinks = {};
 let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
   min: 1,
   max: 10,
@@ -435,14 +436,24 @@ function allWordCards() {
   return [...activeCustomWords(), ...(wordDeck?.words || [])];
 }
 
+function trainableWordCards() {
+  return allWordCards().filter((card) => !card.subcardOnly);
+}
+
 function findWordCard(cardId) {
   return allWordCards().find((card) => card.id === cardId) || null;
 }
 
-function childIdsFor(cardId) {
+function customChildIdsFor(cardId) {
   const record = wordLinks[cardId];
   if (!record || record.deleted || !Array.isArray(record.childIds)) return [];
   return [...new Set(record.childIds)].filter((id) => id !== cardId && findWordCard(id));
+}
+
+function childIdsFor(cardId) {
+  const customIds = customChildIdsFor(cardId);
+  const builtInIds = builtInWordLinks[cardId] || [];
+  return [...new Set([...builtInIds, ...customIds])].filter((id) => id !== cardId && findWordCard(id));
 }
 
 function childCardsFor(cardId) {
@@ -450,10 +461,64 @@ function childCardsFor(cardId) {
 }
 
 function parentCardsFor(cardId) {
-  return Object.entries(wordLinks)
-    .filter(([parentId, record]) => !record?.deleted && record?.childIds?.includes(cardId) && parentId !== cardId)
-    .map(([parentId]) => findWordCard(parentId))
+  const parentIds = new Set([
+    ...Object.entries(builtInWordLinks)
+      .filter(([, childIds]) => childIds.includes(cardId))
+      .map(([parentId]) => parentId),
+    ...Object.entries(wordLinks)
+      .filter(([, record]) => !record?.deleted && record?.childIds?.includes(cardId))
+      .map(([parentId]) => parentId),
+  ]);
+  return [...parentIds]
+    .filter((parentId) => parentId !== cardId)
+    .map((parentId) => findWordCard(parentId))
     .filter(Boolean);
+}
+
+function installIrregularVerbs(deck, irregularData) {
+  const verbs = Array.isArray(irregularData?.verbs) ? irregularData.verbs : [];
+  const byWord = new Map(deck.words.map((card) => [normalizeWordAnswer(card.word), card]));
+  const nextRank = () => deck.words.filter((card) => !card.subcardOnly).length + 1;
+  builtInWordLinks = {};
+
+  verbs.forEach((verb) => {
+    const base = String(verb.base || "").trim();
+    const past = String(verb.past || "").trim();
+    const participle = String(verb.participle || "").trim();
+    if (!base || !past || !participle) return;
+    const key = normalizeWordAnswer(base);
+    let parent = byWord.get(key);
+    if (!parent) {
+      parent = {
+        id: `irr-base-${key.replace(/[^a-z0-9]+/g, "-")}`,
+        rank: nextRank(),
+        word: base,
+        translations: [verb.translation || "неправильный глагол"],
+        translationProbabilities: [null],
+        frequency: 0,
+        pos: ["v"],
+        d: 1,
+        irregularAdded: true,
+      };
+      deck.words.push(parent);
+      byWord.set(key, parent);
+    }
+
+    const formsId = `irr-forms-${key.replace(/[^a-z0-9]+/g, "-")}`;
+    deck.words.push({
+      id: formsId,
+      rank: parent.rank,
+      word: `${base} → ${past} → ${participle}`,
+      translations: [verb.translation || effectiveTranslations(parent)[0] || "формы неправильного глагола"],
+      translationProbabilities: [null],
+      frequency: parent.frequency || 0,
+      pos: ["v"],
+      d: 1,
+      subcardOnly: true,
+      irregularForms: true,
+    });
+    builtInWordLinks[parent.id] = [...new Set([...(builtInWordLinks[parent.id] || []), formsId])];
+  });
 }
 
 function saveWordLinks() {
@@ -544,7 +609,7 @@ function saveCustomWords() {
 }
 
 function pickWordCard() {
-  const cards = allWordCards();
+  const cards = trainableWordCards();
   if (!cards.length) return null;
   const now = Date.now();
   const due = cards
@@ -718,7 +783,7 @@ function beginCardEdit(cardId) {
   const card = findWordCard(cardId);
   if (!card) return;
   els.cardEditId.value = card.id;
-  editingChildIds = childIdsFor(card.id);
+  editingChildIds = customChildIdsFor(card.id);
   els.cardWord.value = effectiveWord(card);
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
   els.cardFormTitle.textContent = "Изменить карточку";
@@ -745,7 +810,8 @@ function createCardListItem(card) {
   const meta = document.createElement("span");
   const state = srsData.states[wordStateKey(card)];
   const linkCount = childIdsFor(card.id).length;
-  meta.textContent = `${card.custom ? "Своя карточка" : `№ ${card.rank}`} · ${state ? "уже изучается" : "новая"} · связей: ${linkCount}`;
+  const cardKind = card.irregularForms ? "Формы глагола" : (card.custom ? "Своя карточка" : `№ ${card.rank}`);
+  meta.textContent = `${cardKind} · ${card.subcardOnly ? "подкарточка" : (state ? "уже изучается" : "новая")} · связей: ${linkCount}`;
   text.append(word, translations, meta);
 
   const actions = document.createElement("div");
@@ -848,7 +914,7 @@ function createWordCard() {
   renderCurrentWordText();
   renderCurrentWordRelations();
   const isNew = !srsData.states[wordStateKey(currentWord)];
-  const position = currentWord.custom ? "Своя карточка" : `№ ${currentWord.rank} из ${wordDeck.words.length}`;
+  const position = currentWord.custom ? "Своя карточка" : `№ ${currentWord.rank} из ${trainableWordCards().length}`;
   els.wordRank.textContent = `${position} · ${isNew ? "новая" : "повторение"}`;
   els.wordReveal.disabled = false;
   els.wordEdit.hidden = false;
@@ -1157,9 +1223,14 @@ function syncDeckUi() {
 
 async function loadWordDeck() {
   try {
-    const response = await fetch("./words.json");
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    wordDeck = await response.json();
+    const [wordsResponse, irregularResponse] = await Promise.all([
+      fetch("./words.json"),
+      fetch("./irregular-verbs.json"),
+    ]);
+    if (!wordsResponse.ok) throw new Error(`words.json: HTTP ${wordsResponse.status}`);
+    if (!irregularResponse.ok) throw new Error(`irregular-verbs.json: HTTP ${irregularResponse.status}`);
+    wordDeck = await wordsResponse.json();
+    installIrregularVerbs(wordDeck, await irregularResponse.json());
     renderCardList();
     renderLinkEditor();
     renderLinkSearchResults();
