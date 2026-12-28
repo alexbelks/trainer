@@ -30,6 +30,7 @@ PORT = int(os.environ.get("TRAINER_PORT", "8080"))
 COOKIE_SECURE = os.environ.get("TRAINER_COOKIE_SECURE", "0") == "1"
 ALLOW_REGISTRATION = os.environ.get("TRAINER_ALLOW_REGISTRATION", "1") == "1"
 DECK_ADMIN = os.environ.get("TRAINER_DECK_ADMIN", "alexbelks").strip().casefold()
+PET_API_KEY = os.environ.get("TRAINER_PET_API_KEY", "").strip()
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_BODY = 5 * 1024 * 1024
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
@@ -230,9 +231,61 @@ class TrainerHandler(BaseHTTPRequestHandler):
             )
         return token
 
+    def require_pet_api(self) -> bool:
+        authorization = self.headers.get("Authorization", "")
+        scheme, _, supplied = authorization.partition(" ")
+        if PET_API_KEY and scheme.casefold() == "bearer" and hmac.compare_digest(supplied.strip(), PET_API_KEY):
+            return True
+        self.json_response(
+            HTTPStatus.UNAUTHORIZED,
+            {"error": "Требуется API-токен питомца"},
+            {"WWW-Authenticate": "Bearer"},
+        )
+        return False
+
     def do_GET(self) -> None:  # noqa: N802
         parsed_path = urlparse(self.path)
         path = parsed_path.path
+        if path == "/api/pet/openapi.json":
+            forwarded_proto = self.headers.get("X-Forwarded-Proto", "https").split(",", 1)[0].strip()
+            public_host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "localhost")
+            self.json_response(HTTPStatus.OK, {
+                "openapi": "3.1.0",
+                "info": {"title": "Trainer Pet API", "version": "1.0"},
+                "servers": [{"url": f"{forwarded_proto}://{public_host}"}],
+                "components": {"securitySchemes": {
+                    "petBearer": {"type": "http", "scheme": "bearer"},
+                }},
+                "security": [{"petBearer": []}],
+                "paths": {
+                    "/api/pet/test": {
+                        "get": {
+                            "operationId": "petTestGet",
+                            "summary": "Check Trainer Pet API access",
+                            "responses": {"200": {"description": "API is available"}},
+                        },
+                        "post": {
+                            "operationId": "petTestPost",
+                            "summary": "Send a test suggestion payload",
+                            "requestBody": {"required": True, "content": {
+                                "application/json": {"schema": {"type": "object"}},
+                            }},
+                            "responses": {"200": {"description": "Payload received"}},
+                        },
+                    },
+                },
+            })
+            return
+        if path == "/api/pet/test":
+            if not self.require_pet_api():
+                return
+            self.json_response(HTTPStatus.OK, {
+                "ok": True,
+                "service": "trainer-pet-api",
+                "message": "GET выполнен успешно",
+                "writeTestAvailable": True,
+            })
+            return
         if path == "/api/health":
             self.json_response(HTTPStatus.OK, {"ok": True})
             return
@@ -351,6 +404,20 @@ class TrainerHandler(BaseHTTPRequestHandler):
             self.json_response(HTTPStatus.FORBIDDEN, {"error": "Недопустимый источник запроса"})
             return
         path = urlparse(self.path).path
+        if path == "/api/pet/test":
+            if not self.require_pet_api():
+                return
+            value = self.read_json()
+            if value is None:
+                return
+            self.json_response(HTTPStatus.OK, {
+                "ok": True,
+                "service": "trainer-pet-api",
+                "message": "POST выполнен успешно; данные пока только приняты для теста",
+                "received": value,
+                "mutated": False,
+            })
+            return
         if path in {"/api/register", "/api/login"}:
             self.handle_auth(path)
             return
