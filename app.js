@@ -11,6 +11,11 @@ const els = {
   wordCard: document.querySelector("#word-card"),
   wordPrompt: document.querySelector("#word-prompt"),
   wordRank: document.querySelector("#word-rank"),
+  wordEdit: document.querySelector("#word-edit"),
+  wordEditor: document.querySelector("#word-editor"),
+  wordTranslations: document.querySelector("#word-translations"),
+  wordEditorReset: document.querySelector("#word-editor-reset"),
+  wordEditorCancel: document.querySelector("#word-editor-cancel"),
   wordInputForm: document.querySelector("#word-input-form"),
   wordInput: document.querySelector("#word-input"),
   wordDontKnow: document.querySelector("#word-dont-know"),
@@ -54,6 +59,9 @@ const SRS_STORAGE_KEY = "math-trainer-srs-v1";
 const ACTIVE_DECK_STORAGE_KEY = "trainer-active-deck";
 const WORD_DIRECTION_STORAGE_KEY = "trainer-word-direction";
 const WORD_ANSWER_MODE_STORAGE_KEY = "trainer-word-answer-mode";
+const WORD_OVERRIDES_STORAGE_KEY = "trainer-word-overrides-v1";
+const PREFERENCES_META_STORAGE_KEY = "trainer-preferences-updated-at";
+const MATH_SETTINGS_STORAGE_KEY = "trainer-math-settings-v1";
 const DECK_NAMES = { math: "Математика", "english-frequency": "Английские слова" };
 const WORD_DECK_ID = "english-frequency";
 
@@ -65,6 +73,7 @@ function createDeckModel(deckId = "math") {
     count: 0,
     curveB: isEnglish ? SRS.curveBForFirstInterval(1, SRS.START_K) : SRS.DEFAULT_B,
     minIntervalMinutes: isEnglish ? 1 : 10,
+    _updatedAt: 0,
   };
 }
 
@@ -78,7 +87,8 @@ function loadStored(key, fallback) {
 
 function createDefaultSrsData() {
   return {
-    settings: { ...SRS.DEFAULT_SETTINGS },
+    resetAt: 0,
+    settings: { ...SRS.DEFAULT_SETTINGS, _updatedAt: 0 },
     deckModels: {
       math: createDeckModel("math"),
       [WORD_DECK_ID]: createDeckModel(WORD_DECK_ID),
@@ -86,6 +96,7 @@ function createDefaultSrsData() {
     states: {},
     cards: {},
     timing: {},
+    timingUpdatedAt: {},
   };
 }
 
@@ -99,6 +110,7 @@ function loadSrsData() {
   }
 
   const data = {
+    resetAt: saved.resetAt || 0,
     settings: { ...defaults.settings, ...(saved.settings || {}) },
     deckModels: saved.deckModels || {
       math: { ...createDeckModel("math"), ...(saved.global || {}) },
@@ -107,6 +119,7 @@ function loadSrsData() {
     states: saved.states || {},
     cards: saved.cards || {},
     timing: saved.timing || oldAdaptive?.buckets || {},
+    timingUpdatedAt: saved.timingUpdatedAt || {},
   };
   const now = Date.now();
   for (const key of Object.keys(data.states)) {
@@ -130,7 +143,7 @@ function getDeckStates(deckId = activeDeckId) {
   )));
 }
 
-let stats = loadStored("math-trainer-stats", { correct: 0, streak: 0, total: 0 });
+let stats = loadStored("math-trainer-stats", { correct: 0, streak: 0, total: 0, updatedAt: 0 });
 let srsData = loadSrsData();
 let activeDeckId = localStorage.getItem(ACTIVE_DECK_STORAGE_KEY) === WORD_DECK_ID ? WORD_DECK_ID : "math";
 let wordDirection = ["both", "english-first", "russian-first"].includes(localStorage.getItem(WORD_DIRECTION_STORAGE_KEY))
@@ -139,6 +152,14 @@ let wordDirection = ["both", "english-first", "russian-first"].includes(localSto
 let wordAnswerMode = ["russian-input", "always-input", "cards"].includes(localStorage.getItem(WORD_ANSWER_MODE_STORAGE_KEY))
   ? localStorage.getItem(WORD_ANSWER_MODE_STORAGE_KEY)
   : "russian-input";
+let preferencesUpdatedAt = Number(localStorage.getItem(PREFERENCES_META_STORAGE_KEY)) || 0;
+let wordOverrides = loadStored(WORD_OVERRIDES_STORAGE_KEY, {});
+let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
+  min: 1,
+  max: 10,
+  operations: ["add", "subtract", "multiply", "divide"],
+  updatedAt: 0,
+});
 let wordDeck = null;
 let currentWord = null;
 let currentWordDirection = "english-first";
@@ -224,6 +245,26 @@ function getOperations() {
   if (selected.length) return selected;
   els.operations[0].checked = true;
   return ["add"];
+}
+
+function applyMathPreferences() {
+  els.min.value = mathPreferences.min;
+  els.max.value = mathPreferences.max;
+  els.operations.forEach((item) => {
+    item.checked = mathPreferences.operations.includes(item.value);
+  });
+}
+
+function saveMathPreferencesFromUi() {
+  const range = getRange();
+  mathPreferences = {
+    min: range.min,
+    max: range.max,
+    operations: getOperations(),
+    updatedAt: Date.now(),
+  };
+  localStorage.setItem(MATH_SETTINGS_STORAGE_KEY, JSON.stringify(mathPreferences));
+  notifyLocalDataChanged();
 }
 
 function problemKey(problem) {
@@ -333,6 +374,24 @@ function wordStateKey(card) {
   return `word:${card.id}`;
 }
 
+function effectiveTranslations(card) {
+  const override = wordOverrides[card?.id];
+  return override?.translations?.length ? override.translations : (card?.translations || []);
+}
+
+function renderCurrentWordText() {
+  if (!currentWord) return;
+  const translations = effectiveTranslations(currentWord);
+  const isEnglishFirst = currentWordDirection === "english-first";
+  els.wordPrompt.textContent = isEnglishFirst ? currentWord.word : translations[0];
+  els.wordAnswer.textContent = isEnglishFirst ? translations.join(" · ") : currentWord.word;
+}
+
+function saveWordOverrides() {
+  localStorage.setItem(WORD_OVERRIDES_STORAGE_KEY, JSON.stringify(wordOverrides));
+  notifyLocalDataChanged();
+}
+
 function pickWordCard() {
   if (!wordDeck?.words?.length) return null;
   const now = Date.now();
@@ -358,7 +417,7 @@ function expectedWordAnswers() {
   if (!currentWord) return [];
   const answers = currentWordDirection === "russian-first"
     ? [currentWord.word]
-    : currentWord.translations;
+    : effectiveTranslations(currentWord);
   return [...new Set(answers.map(normalizeWordAnswer).filter(Boolean))];
 }
 
@@ -375,6 +434,7 @@ function automaticWordQuality(responseTime, answerLength) {
   if (responseTime <= baseline * 0.75) quality = 1;
   else if (responseTime > baseline * 1.5) quality = 0.5;
   srsData.timing[key] = [...samples, Math.round(responseTime)].slice(-MAX_BUCKET_SAMPLES);
+  srsData.timingUpdatedAt[key] = Date.now();
   saveSrsData();
   return quality;
 }
@@ -427,6 +487,7 @@ function commitPendingWordGrade() {
   } else {
     stats.streak = 0;
   }
+  stats.updatedAt = Date.now();
   pendingWordQuality = null;
   pendingWordCorrect = false;
   renderStats();
@@ -448,6 +509,8 @@ function createWordCard() {
   els.wordDontKnow.disabled = false;
   els.wordNext.hidden = true;
   els.wordGrades.forEach((button) => button.classList.remove("selected"));
+  els.wordEdit.hidden = true;
+  els.wordEditor.hidden = true;
   els.wordReveal.hidden = false;
   if (!wordDeck) {
     els.wordPrompt.textContent = "Загрузка…";
@@ -465,12 +528,12 @@ function createWordCard() {
   currentWordDirection = wordDirection === "both"
     ? (Math.random() < 0.5 ? "english-first" : "russian-first")
     : wordDirection;
-  const isEnglishFirst = currentWordDirection === "english-first";
-  els.wordPrompt.textContent = isEnglishFirst ? currentWord.word : currentWord.translations[0];
-  els.wordAnswer.textContent = isEnglishFirst ? currentWord.translations.join(" · ") : currentWord.word;
+  renderCurrentWordText();
   const isNew = !srsData.states[wordStateKey(currentWord)];
   els.wordRank.textContent = `№ ${currentWord.rank} из ${wordDeck.words.length} · ${isNew ? "новое слово" : "повторение"}`;
   els.wordReveal.disabled = false;
+  els.wordEdit.hidden = false;
+  els.wordEditor.hidden = true;
   renderWordGradeIntervals();
   const useInput = shouldTypeWordAnswer();
   els.wordInputForm.hidden = !useInput;
@@ -555,10 +618,15 @@ function updateWordSrs(quality) {
     deckModel,
   );
   srsData.states[key] = newState;
+  newState._updatedAt = now;
   if (sample && srsData.settings.enableKTraining) {
     deckModel.gradSum += sample.grad;
     deckModel.count += 1;
-    if (SRS.maybeTrainK(deckModel, getDeckStates(WORD_DECK_ID), srsData.settings)) syncSrsKUi();
+    deckModel._updatedAt = now;
+    if (SRS.maybeTrainK(deckModel, getDeckStates(WORD_DECK_ID), srsData.settings)) {
+      deckModel._updatedAt = now;
+      syncSrsKUi();
+    }
   }
   saveSrsData();
 }
@@ -584,6 +652,7 @@ function gradeWord(quality) {
     els.wordFeedback.textContent = "Ответ сохранён.";
     els.wordFeedback.classList.add("correct");
   }
+  stats.updatedAt = Date.now();
   renderStats();
   nextProblemTimer = window.setTimeout(createProblem, 600);
 }
@@ -593,15 +662,21 @@ function createProblem() {
   else createMathProblem();
 }
 
-function renderStats() {
+function renderStats(notify = true) {
   els.correct.textContent = stats.correct;
   els.streak.textContent = stats.streak;
   els.total.textContent = stats.total;
   localStorage.setItem("math-trainer-stats", JSON.stringify(stats));
+  if (notify) notifyLocalDataChanged();
 }
 
 function saveSrsData() {
   localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(srsData));
+  notifyLocalDataChanged();
+}
+
+function notifyLocalDataChanged() {
+  window.dispatchEvent(new CustomEvent("trainer-data-changed"));
 }
 
 function gradeAnswer(isCorrect, responseTime) {
@@ -624,6 +699,7 @@ function gradeAnswer(isCorrect, responseTime) {
   }
 
   srsData.timing[group] = [...samples, Math.round(responseTime)].slice(-MAX_BUCKET_SAMPLES);
+  srsData.timingUpdatedAt[group] = Date.now();
   return { quality, pace };
 }
 
@@ -650,11 +726,14 @@ function updateSrs(grade) {
     result: current.result,
   };
   srsData.states[current.key] = newState;
+  newState._updatedAt = now;
 
   if (sample && srsData.settings.enableKTraining) {
     deckModel.gradSum += sample.grad;
     deckModel.count += 1;
+    deckModel._updatedAt = now;
     if (SRS.maybeTrainK(deckModel, getDeckStates("math"), srsData.settings)) {
+      deckModel._updatedAt = now;
       syncSrsKUi();
     }
   }
@@ -723,6 +802,8 @@ function checkAnswer() {
     els.feedback.classList.add("incorrect");
   }
 
+  stats.updatedAt = Date.now();
+
   els.answer.disabled = true;
   renderStats();
   nextProblemTimer = window.setTimeout(createProblem, 1000);
@@ -781,9 +862,11 @@ function saveSrsSettingsFromUi() {
     batchSize: Math.round(clampNumber(els.srsBatchSize.value, 5, 100, 20)),
     enableKTraining: els.srsTrainK.checked,
     qCeil100: clampNumber(els.srsQualityCeiling.value, 0.5, 0.99, 0.875),
+    _updatedAt: Date.now(),
   };
   const k = clampNumber(els.srsK.value, 0.1, 2, SRS.START_K);
   deckModel.logK = Math.log(k);
+  deckModel._updatedAt = Date.now();
   if (deckModel.logK !== previousLogK) {
     deckModel.gradSum = 0;
     deckModel.count = 0;
@@ -794,6 +877,131 @@ function saveSrsSettingsFromUi() {
   saveSrsData();
   syncSrsSettingsUi();
 }
+
+function recordTimestamp(value, fallback = 0) {
+  return Number(value?._updatedAt ?? value?.updatedAt ?? fallback) || 0;
+}
+
+function newerRecord(localValue, remoteValue, fallbackLocal = 0, fallbackRemote = 0) {
+  if (!remoteValue || typeof remoteValue !== "object") return localValue;
+  if (!localValue || typeof localValue !== "object") return remoteValue;
+  return recordTimestamp(remoteValue, fallbackRemote) > recordTimestamp(localValue, fallbackLocal)
+    ? remoteValue
+    : localValue;
+}
+
+function exportSyncPayload() {
+  return {
+    version: 1,
+    srsData,
+    stats,
+    preferences: {
+      activeDeckId,
+      wordDirection,
+      wordAnswerMode,
+      updatedAt: preferencesUpdatedAt,
+    },
+    mathPreferences,
+    wordOverrides,
+  };
+}
+
+function mergeSyncPayload(remotePayload) {
+  if (!remotePayload || typeof remotePayload !== "object") return false;
+  const remoteSrs = remotePayload.srsData && typeof remotePayload.srsData === "object"
+    ? remotePayload.srsData
+    : {};
+  const resetAt = Math.max(Number(srsData.resetAt) || 0, Number(remoteSrs.resetAt) || 0);
+  const mergedStates = {};
+  const mergedCards = {};
+  const stateKeys = new Set([...Object.keys(srsData.states || {}), ...Object.keys(remoteSrs.states || {})]);
+  stateKeys.forEach((key) => {
+    const localState = srsData.states?.[key];
+    const remoteState = remoteSrs.states?.[key];
+    const localTime = recordTimestamp(localState, localState?.last);
+    const remoteTime = recordTimestamp(remoteState, remoteState?.last);
+    const chosenRemote = remoteTime > localTime;
+    const chosen = chosenRemote ? remoteState : localState;
+    if (!chosen || Math.max(localTime, remoteTime) <= resetAt) return;
+    mergedStates[key] = SRS.normalizeState(chosen, Date.now());
+    mergedCards[key] = (chosenRemote ? remoteSrs.cards?.[key] : srsData.cards?.[key])
+      || remoteSrs.cards?.[key]
+      || srsData.cards?.[key];
+  });
+
+  const mergedModels = {};
+  const modelKeys = new Set([...Object.keys(srsData.deckModels || {}), ...Object.keys(remoteSrs.deckModels || {})]);
+  modelKeys.forEach((key) => {
+    mergedModels[key] = newerRecord(srsData.deckModels?.[key], remoteSrs.deckModels?.[key]);
+  });
+
+  const mergedTiming = {};
+  const mergedTimingUpdatedAt = {};
+  const timingKeys = new Set([...Object.keys(srsData.timing || {}), ...Object.keys(remoteSrs.timing || {})]);
+  timingKeys.forEach((key) => {
+    const localTime = Number(srsData.timingUpdatedAt?.[key]) || 0;
+    const remoteTime = Number(remoteSrs.timingUpdatedAt?.[key]) || 0;
+    const time = Math.max(localTime, remoteTime);
+    if (time <= resetAt) return;
+    mergedTiming[key] = remoteTime > localTime ? remoteSrs.timing[key] : srsData.timing[key];
+    mergedTimingUpdatedAt[key] = time;
+  });
+
+  srsData = {
+    ...srsData,
+    resetAt,
+    settings: newerRecord(srsData.settings, remoteSrs.settings),
+    deckModels: mergedModels,
+    states: mergedStates,
+    cards: mergedCards,
+    timing: mergedTiming,
+    timingUpdatedAt: mergedTimingUpdatedAt,
+  };
+  stats = newerRecord(stats, remotePayload.stats);
+
+  const localPreferences = { activeDeckId, wordDirection, wordAnswerMode, updatedAt: preferencesUpdatedAt };
+  const mergedPreferences = newerRecord(localPreferences, remotePayload.preferences);
+  const preferencesChanged = mergedPreferences !== localPreferences;
+  activeDeckId = mergedPreferences.activeDeckId === WORD_DECK_ID ? WORD_DECK_ID : "math";
+  wordDirection = ["both", "english-first", "russian-first"].includes(mergedPreferences.wordDirection)
+    ? mergedPreferences.wordDirection
+    : "both";
+  wordAnswerMode = ["russian-input", "always-input", "cards"].includes(mergedPreferences.wordAnswerMode)
+    ? mergedPreferences.wordAnswerMode
+    : "russian-input";
+  preferencesUpdatedAt = Number(mergedPreferences.updatedAt) || 0;
+  mathPreferences = newerRecord(mathPreferences, remotePayload.mathPreferences);
+
+  const remoteOverrides = remotePayload.wordOverrides && typeof remotePayload.wordOverrides === "object"
+    ? remotePayload.wordOverrides
+    : {};
+  const mergedOverrides = {};
+  new Set([...Object.keys(wordOverrides), ...Object.keys(remoteOverrides)]).forEach((key) => {
+    mergedOverrides[key] = newerRecord(wordOverrides[key], remoteOverrides[key]);
+  });
+  wordOverrides = mergedOverrides;
+
+  localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(srsData));
+  localStorage.setItem("math-trainer-stats", JSON.stringify(stats));
+  localStorage.setItem(ACTIVE_DECK_STORAGE_KEY, activeDeckId);
+  localStorage.setItem(WORD_DIRECTION_STORAGE_KEY, wordDirection);
+  localStorage.setItem(WORD_ANSWER_MODE_STORAGE_KEY, wordAnswerMode);
+  localStorage.setItem(PREFERENCES_META_STORAGE_KEY, String(preferencesUpdatedAt));
+  localStorage.setItem(MATH_SETTINGS_STORAGE_KEY, JSON.stringify(mathPreferences));
+  localStorage.setItem(WORD_OVERRIDES_STORAGE_KEY, JSON.stringify(wordOverrides));
+
+  applyMathPreferences();
+  syncDeckUi();
+  renderStats(false);
+  renderCurrentWordText();
+  if (preferencesChanged && pendingWordQuality === null) createProblem();
+  return true;
+}
+
+window.TrainerData = Object.freeze({
+  exportPayload: exportSyncPayload,
+  mergePayload: mergeSyncPayload,
+});
 
 els.answer.addEventListener("input", () => {
   if (activeDeckId !== "math" || !current) return;
@@ -826,6 +1034,9 @@ els.deckSelect.addEventListener("change", () => {
   commitPendingWordGrade();
   activeDeckId = els.deckSelect.value === WORD_DECK_ID ? WORD_DECK_ID : "math";
   localStorage.setItem(ACTIVE_DECK_STORAGE_KEY, activeDeckId);
+  preferencesUpdatedAt = Date.now();
+  localStorage.setItem(PREFERENCES_META_STORAGE_KEY, String(preferencesUpdatedAt));
+  notifyLocalDataChanged();
   window.clearTimeout(nextProblemTimer);
   answered = false;
   syncDeckUi();
@@ -835,6 +1046,9 @@ els.deckSelect.addEventListener("change", () => {
 els.wordDirection.addEventListener("change", () => {
   wordDirection = els.wordDirection.value;
   localStorage.setItem(WORD_DIRECTION_STORAGE_KEY, wordDirection);
+  preferencesUpdatedAt = Date.now();
+  localStorage.setItem(PREFERENCES_META_STORAGE_KEY, String(preferencesUpdatedAt));
+  notifyLocalDataChanged();
   createWordCard();
 });
 
@@ -843,7 +1057,50 @@ els.wordAnswerMode.addEventListener("change", () => {
     ? els.wordAnswerMode.value
     : "russian-input";
   localStorage.setItem(WORD_ANSWER_MODE_STORAGE_KEY, wordAnswerMode);
+  preferencesUpdatedAt = Date.now();
+  localStorage.setItem(PREFERENCES_META_STORAGE_KEY, String(preferencesUpdatedAt));
+  notifyLocalDataChanged();
   createWordCard();
+});
+
+els.wordEdit.addEventListener("click", () => {
+  if (!currentWord) return;
+  els.wordTranslations.value = effectiveTranslations(currentWord).join("\n");
+  els.wordEditor.hidden = false;
+  els.wordTranslations.focus();
+});
+
+els.wordEditor.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!currentWord) return;
+  const translations = [...new Set(
+    els.wordTranslations.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
+  )];
+  if (!translations.length) {
+    els.wordFeedback.textContent = "Добавьте хотя бы один перевод.";
+    els.wordFeedback.className = "feedback incorrect";
+    return;
+  }
+  wordOverrides[currentWord.id] = { translations, updatedAt: Date.now() };
+  saveWordOverrides();
+  renderCurrentWordText();
+  els.wordEditor.hidden = true;
+  els.wordFeedback.textContent = "Перевод сохранён и будет синхронизирован.";
+  els.wordFeedback.className = "feedback correct";
+});
+
+els.wordEditorReset.addEventListener("click", () => {
+  if (!currentWord) return;
+  wordOverrides[currentWord.id] = { deleted: true, translations: null, updatedAt: Date.now() };
+  saveWordOverrides();
+  renderCurrentWordText();
+  els.wordEditor.hidden = true;
+  els.wordFeedback.textContent = "Восстановлен исходный перевод.";
+  els.wordFeedback.className = "feedback correct";
+});
+
+els.wordEditorCancel.addEventListener("click", () => {
+  els.wordEditor.hidden = true;
 });
 
 els.wordInput.addEventListener("input", () => checkTypedWordAnswer(false));
@@ -872,7 +1129,10 @@ els.wordGrades.forEach((button) => {
 });
 
 [...els.operations, els.min, els.max].forEach((control) => {
-  control.addEventListener("change", createProblem);
+  control.addEventListener("change", () => {
+    saveMathPreferencesFromUi();
+    createProblem();
+  });
 });
 
 [
@@ -900,8 +1160,9 @@ els.srsK.addEventListener("input", () => {
 els.srsPTarget.addEventListener("input", () => renderSrsChart());
 
 els.srsReset.addEventListener("click", () => {
-  srsData.settings = { ...SRS.DEFAULT_SETTINGS };
-  srsData.deckModels[activeDeckId] = createDeckModel(activeDeckId);
+  const now = Date.now();
+  srsData.settings = { ...SRS.DEFAULT_SETTINGS, _updatedAt: now };
+  srsData.deckModels[activeDeckId] = { ...createDeckModel(activeDeckId), _updatedAt: now };
   const deckModel = getDeckModel();
   SRS.recalibrateAll(getDeckStates(), deckModel.logK, srsData.settings, deckModel);
   saveSrsData();
@@ -912,8 +1173,9 @@ els.srsReset.addEventListener("click", () => {
 els.reset.addEventListener("click", () => {
   pendingWordQuality = null;
   pendingWordCorrect = false;
-  stats = { correct: 0, streak: 0, total: 0 };
+  stats = { correct: 0, streak: 0, total: 0, updatedAt: Date.now() };
   srsData = createDefaultSrsData();
+  srsData.resetAt = Date.now();
   localStorage.removeItem("math-trainer-adaptive-v1");
   saveSrsData();
   syncSrsSettingsUi();
@@ -921,6 +1183,7 @@ els.reset.addEventListener("click", () => {
   createProblem();
 });
 
+applyMathPreferences();
 syncDeckUi();
 renderStats();
 createProblem();

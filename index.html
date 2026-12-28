@@ -27,12 +27,47 @@
             </select>
           </label>
         </div>
-        <button id="settings-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="settings">
-          Настройки
-        </button>
+        <div class="topbar-actions">
+          <button id="sync-status" class="sync-status offline" type="button" aria-label="Открыть настройки синхронизации">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="sync-status-text">Только на устройстве</span>
+          </button>
+          <button id="settings-toggle" class="icon-button" type="button" aria-expanded="false" aria-controls="settings">
+            Настройки
+          </button>
+        </div>
       </header>
 
       <section id="settings" class="settings" hidden>
+        <fieldset id="account-settings" class="account-settings">
+          <legend>Аккаунт и синхронизация</legend>
+          <div id="account-signed-out">
+            <p class="settings-note">Войдите, чтобы автоматически сохранять прогресс и настройки на сервере.</p>
+            <form id="account-form" class="account-form">
+              <label>
+                Логин
+                <input id="account-username" type="text" minlength="3" maxlength="32" autocomplete="username" required />
+              </label>
+              <label>
+                Пароль
+                <input id="account-password" type="password" minlength="8" autocomplete="current-password" required />
+              </label>
+              <div class="account-buttons">
+                <button id="account-login" class="small-button" type="submit">Войти</button>
+                <button id="account-register" class="small-button secondary" type="button">Создать аккаунт</button>
+              </div>
+            </form>
+          </div>
+          <div id="account-signed-in" class="account-signed-in" hidden>
+            <p>Выполнен вход: <strong id="account-name"></strong></p>
+            <div class="account-buttons">
+              <button id="sync-now" class="small-button" type="button">Синхронизировать</button>
+              <button id="account-logout" class="small-button secondary" type="button">Выйти</button>
+            </div>
+          </div>
+          <p id="account-message" class="account-message" role="status" aria-live="polite"></p>
+        </fieldset>
+
         <div id="math-settings" class="deck-settings">
           <fieldset>
             <legend>Действия</legend>
@@ -158,6 +193,16 @@
         <p id="word-card-label" class="problem-label">Карточка</p>
         <div id="word-prompt" class="word-prompt" aria-live="polite">Загрузка…</div>
         <p id="word-rank" class="answer-hint word-rank">&nbsp;</p>
+        <button id="word-edit" class="text-button word-edit" type="button">Исправить перевод</button>
+        <form id="word-editor" class="word-editor" hidden>
+          <label for="word-translations">Переводы — по одному в строке</label>
+          <textarea id="word-translations" rows="4"></textarea>
+          <div class="word-editor-actions">
+            <button class="small-button" type="submit">Сохранить</button>
+            <button id="word-editor-reset" class="small-button secondary" type="button">Вернуть исходный</button>
+            <button id="word-editor-cancel" class="small-button secondary" type="button">Отмена</button>
+          </div>
+        </form>
         <form id="word-input-form" class="word-input-form" hidden>
           <label class="answer-label" for="word-input">Напиши перевод</label>
           <input
@@ -195,5 +240,6 @@
     </main>
     <script src="./srs.js" defer></script>
     <script src="./app.js" defer></script>
+    <script src="./sync.js" defer></script>
   </body>
 </html>
