@@ -15,6 +15,8 @@ const els = {
   wordEditor: document.querySelector("#word-editor"),
   wordEditWord: document.querySelector("#word-edit-word"),
   wordTranslations: document.querySelector("#word-translations"),
+  wordEditDirection: document.querySelector("#word-edit-direction"),
+  wordEditAnswerMode: document.querySelector("#word-edit-answer-mode"),
   wordEditorReset: document.querySelector("#word-editor-reset"),
   wordEditorCancel: document.querySelector("#word-editor-cancel"),
   cardManager: document.querySelector("#card-manager"),
@@ -27,6 +29,8 @@ const els = {
   cardConfirmLemma: document.querySelector("#card-confirm-lemma"),
   cardConfirmLemmaText: document.querySelector("#card-confirm-lemma-text"),
   cardTranslations: document.querySelector("#card-translations"),
+  cardDirection: document.querySelector("#card-direction"),
+  cardAnswerMode: document.querySelector("#card-answer-mode"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
   cardDependencyStatus: document.querySelector("#card-dependency-status"),
   cardWaitDependencies: document.querySelector("#card-wait-dependencies"),
@@ -435,6 +439,31 @@ function effectiveTranslations(card) {
   return override?.translations?.length ? override.translations : (card?.translations || []);
 }
 
+const CARD_DIRECTIONS = ["both", "english-first", "russian-first"];
+const CARD_ANSWER_MODES = ["russian-input", "always-input", "cards"];
+
+function cardSettingOverride(card, key, allowed) {
+  const value = wordOverrides[card?.id]?.[key] ?? card?.[key];
+  return allowed.includes(value) ? value : "inherit";
+}
+
+function effectiveCardDirection(card) {
+  const value = cardSettingOverride(card, "directionOverride", CARD_DIRECTIONS);
+  return value === "inherit" ? wordDirection : value;
+}
+
+function effectiveCardAnswerMode(card) {
+  const value = cardSettingOverride(card, "answerModeOverride", CARD_ANSWER_MODES);
+  return value === "inherit" ? wordAnswerMode : value;
+}
+
+function chooseCardDirection(card) {
+  const direction = effectiveCardDirection(card);
+  return direction === "both"
+    ? (Math.random() < 0.5 ? "english-first" : "russian-first")
+    : direction;
+}
+
 function waitsForDependencies(card) {
   const override = wordOverrides[card?.id];
   if (typeof override?.waitForDependencies === "boolean") return override.waitForDependencies;
@@ -655,7 +684,8 @@ function renderCurrentWordText() {
   const isEnglishFirst = currentWordDirection === "english-first";
   const word = effectiveWord(currentWord);
   els.wordPrompt.textContent = isEnglishFirst ? word : translations[0];
-  els.wordAnswer.textContent = isEnglishFirst ? translations.join(" · ") : word;
+  const separator = effectiveCardAnswerMode(currentWord) === "cards" ? "\n" : " · ";
+  els.wordAnswer.textContent = isEnglishFirst ? translations.join(separator) : word;
 }
 
 function saveWordOverrides() {
@@ -718,8 +748,9 @@ function pickWordCard() {
 }
 
 function shouldTypeWordAnswer() {
-  if (wordAnswerMode === "cards" || currentWord?.irregularForms) return false;
-  return wordAnswerMode === "always-input" || currentWordDirection === "russian-first";
+  const answerMode = effectiveCardAnswerMode(currentWord);
+  if (answerMode === "cards" || currentWord?.irregularForms) return false;
+  return answerMode === "always-input" || currentWordDirection === "russian-first";
 }
 
 function expectedWordAnswers() {
@@ -814,6 +845,8 @@ function resetCardForm() {
   editingAutoChildIds = [];
   editingMissingDependencies = [];
   els.cardWaitDependencies.checked = true;
+  els.cardDirection.value = "inherit";
+  els.cardAnswerMode.value = "inherit";
   els.cardFormTitle.textContent = "Добавить карточку";
   els.cardSave.textContent = "Добавить";
   els.cardFormCancel.hidden = true;
@@ -1048,6 +1081,8 @@ function beginCardEdit(cardId) {
   editingMissingDependencies = [];
   els.cardWord.value = effectiveWord(card);
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
+  els.cardDirection.value = cardSettingOverride(card, "directionOverride", CARD_DIRECTIONS);
+  els.cardAnswerMode.value = cardSettingOverride(card, "answerModeOverride", CARD_ANSWER_MODES);
   els.cardWaitDependencies.checked = waitsForDependencies(card);
   els.cardFormTitle.textContent = "Изменить карточку";
   els.cardSave.textContent = "Сохранить";
@@ -1180,9 +1215,7 @@ function createWordCard() {
     els.wordReveal.disabled = true;
     return;
   }
-  currentWordDirection = wordDirection === "both"
-    ? (Math.random() < 0.5 ? "english-first" : "russian-first")
-    : wordDirection;
+  currentWordDirection = chooseCardDirection(currentWord);
   renderCurrentWordText();
   renderCurrentWordRelations();
   const isNew = !srsData.states[wordStateKey(currentWord)];
@@ -1782,6 +1815,8 @@ els.wordEdit.addEventListener("click", () => {
   if (!currentWord) return;
   els.wordEditWord.value = effectiveWord(currentWord);
   els.wordTranslations.value = effectiveTranslations(currentWord).join("\n");
+  els.wordEditDirection.value = cardSettingOverride(currentWord, "directionOverride", CARD_DIRECTIONS);
+  els.wordEditAnswerMode.value = cardSettingOverride(currentWord, "answerModeOverride", CARD_ANSWER_MODES);
   els.wordEditorReset.hidden = Boolean(currentWord.custom);
   els.wordEditor.hidden = false;
   els.wordEditWord.focus();
@@ -1792,6 +1827,8 @@ els.wordEditor.addEventListener("submit", (event) => {
   if (!currentWord) return;
   const word = els.wordEditWord.value.trim();
   const translations = parseTranslations(els.wordTranslations.value);
+  const directionOverride = CARD_DIRECTIONS.includes(els.wordEditDirection.value) ? els.wordEditDirection.value : "inherit";
+  const answerModeOverride = CARD_ANSWER_MODES.includes(els.wordEditAnswerMode.value) ? els.wordEditAnswerMode.value : "inherit";
   if (!word || !translations.length) {
     els.wordFeedback.textContent = "Заполните обе стороны карточки.";
     els.wordFeedback.className = "feedback incorrect";
@@ -1803,17 +1840,36 @@ els.wordEditor.addEventListener("submit", (event) => {
       ...currentWord,
       word,
       translations,
+      directionOverride,
+      answerModeOverride,
       frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
       updatedAt: now,
     };
     saveCustomWords();
     currentWord = customWords[currentWord.id];
   } else {
-    wordOverrides[currentWord.id] = { ...(wordOverrides[currentWord.id] || {}), word, translations, updatedAt: now };
+    wordOverrides[currentWord.id] = {
+      ...(wordOverrides[currentWord.id] || {}),
+      word,
+      translations,
+      directionOverride,
+      answerModeOverride,
+      updatedAt: now,
+    };
     saveWordOverrides();
   }
+  currentWordDirection = chooseCardDirection(currentWord);
   renderCurrentWordText();
   renderCurrentWordRelations();
+  if (!answered) {
+    const useInput = shouldTypeWordAnswer();
+    els.wordInputForm.hidden = !useInput;
+    els.wordReveal.hidden = useInput;
+    if (useInput) {
+      els.wordInput.value = "";
+      startProblemTimer();
+    }
+  }
   renderCardList();
   els.wordEditor.hidden = true;
   els.wordFeedback.textContent = "Карточка сохранена и будет синхронизирована.";
@@ -1842,6 +1898,8 @@ els.cardForm.addEventListener("submit", (event) => {
   let word = els.cardWord.value.trim();
   const translations = parseTranslations(els.cardTranslations.value);
   const waitForDependencies = els.cardWaitDependencies.checked;
+  const directionOverride = CARD_DIRECTIONS.includes(els.cardDirection.value) ? els.cardDirection.value : "inherit";
+  const answerModeOverride = CARD_ANSWER_MODES.includes(els.cardAnswerMode.value) ? els.cardAnswerMode.value : "inherit";
   const missingDependencies = [...editingMissingDependencies];
   if (!word || !translations.length) {
     setCardFormMessage("Заполните английскую и русскую стороны.", true);
@@ -1883,6 +1941,8 @@ els.cardForm.addEventListener("submit", (event) => {
       frequencyRank,
       lemmaConfirmed: isSingleEnglishWord(word),
       waitForDependencies,
+      directionOverride,
+      answerModeOverride,
       unresolvedDependencies: missingDependencies,
       createdAt: now,
       updatedAt: now,
@@ -1907,6 +1967,8 @@ els.cardForm.addEventListener("submit", (event) => {
         translations,
         frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
         waitForDependencies,
+        directionOverride,
+        answerModeOverride,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };
@@ -1917,6 +1979,8 @@ els.cardForm.addEventListener("submit", (event) => {
         word,
         translations,
         waitForDependencies,
+        directionOverride,
+        answerModeOverride,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };

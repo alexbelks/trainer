@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=20" />
+    <link rel="stylesheet" href="./styles.css?v=21" />
     <title>Считай!</title>
   </head>
   <body>
@@ -128,6 +128,27 @@
                   Русская сторона — по одному варианту в строке
                   <textarea id="card-translations" rows="3" required></textarea>
                 </label>
+                <div class="card-presentation-settings">
+                  <label class="select-setting">
+                    Показывать сначала для этой карточки
+                    <select id="card-direction">
+                      <option value="inherit" selected>Как в настройках колоды</option>
+                      <option value="both">Обе стороны случайно</option>
+                      <option value="english-first">Английскую / лицевую сторону</option>
+                      <option value="russian-first">Русскую / обратную сторону</option>
+                    </select>
+                  </label>
+                  <label class="select-setting">
+                    Способ ответа для этой карточки
+                    <select id="card-answer-mode">
+                      <option value="inherit" selected>Как в настройках колоды</option>
+                      <option value="russian-input">Вводить английское для русского</option>
+                      <option value="always-input">Всегда вводить ответ</option>
+                      <option value="cards">Только карточка</option>
+                    </select>
+                  </label>
+                </div>
+                <p class="settings-note">Для теории выберите лицевую сторону первой и режим «Только карточка».</p>
                 <fieldset class="card-links-editor">
                   <legend>Подкарточки</legend>
                   <p class="settings-note">Слова из фразы находятся автоматически. Неизвестные зависимости можно добавить вручную.</p>
@@ -252,6 +273,24 @@
           <input id="word-edit-word" type="text" autocomplete="off" required />
           <label for="word-translations">Переводы — по одному в строке</label>
           <textarea id="word-translations" rows="4" required></textarea>
+          <label class="select-setting">
+            Показывать сначала для этой карточки
+            <select id="word-edit-direction">
+              <option value="inherit" selected>Как в настройках колоды</option>
+              <option value="both">Обе стороны случайно</option>
+              <option value="english-first">Английскую / лицевую сторону</option>
+              <option value="russian-first">Русскую / обратную сторону</option>
+            </select>
+          </label>
+          <label class="select-setting">
+            Способ ответа для этой карточки
+            <select id="word-edit-answer-mode">
+              <option value="inherit" selected>Как в настройках колоды</option>
+              <option value="russian-input">Вводить английское для русского</option>
+              <option value="always-input">Всегда вводить ответ</option>
+              <option value="cards">Только карточка</option>
+            </select>
+          </label>
           <div class="word-editor-actions">
             <button class="small-button" type="submit">Сохранить</button>
             <button id="word-editor-reset" class="small-button secondary" type="button">Вернуть исходный</button>
@@ -307,8 +346,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=20" defer></script>
-    <script src="./app.js?v=20" defer></script>
-    <script src="./sync.js?v=20" defer></script>
+    <script src="./srs.js?v=21" defer></script>
+    <script src="./app.js?v=21" defer></script>
+    <script src="./sync.js?v=21" defer></script>
   </body>
 </html>
