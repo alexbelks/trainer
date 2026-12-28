@@ -219,6 +219,7 @@ let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
   updatedAt: 0,
 });
 let wordDeck = null;
+const builtInWordCardIndex = new Map();
 let wordFrequencyRanks = new Map();
 let knownWordLemmas = new Set();
 let wordFormLemmas = new Map();
@@ -239,6 +240,7 @@ let editingChildIds = [];
 let editingAutoChildIds = [];
 let editingMissingDependencies = [];
 let pendingCardInsertPosition = null;
+let dependencyUpdateTimer = null;
 let graphBrowseId = null;
 let graphHistory = [];
 let lastAnalyzedCardWord = "";
@@ -602,7 +604,13 @@ function trainableWordCards() {
 }
 
 function findWordCard(cardId) {
-  return allWordCards().find((card) => card.id === cardId) || null;
+  const custom = customWords[cardId];
+  if (custom && !custom.deleted && custom.word && custom.translations?.length) return custom;
+  const cached = builtInWordCardIndex.get(cardId);
+  if (cached) return cached;
+  const builtIn = wordDeck?.words?.find((card) => card.id === cardId) || null;
+  if (builtIn) builtInWordCardIndex.set(cardId, builtIn);
+  return builtIn;
 }
 
 function customChildIdsFor(cardId) {
@@ -1087,7 +1095,7 @@ function analyzeCardWord(value, editingId = "") {
   const mappedLemma = wordFormLemmas.get(entered);
   const isKnownLemma = knownWordLemmas.has(entered);
   const lemma = mappedLemma || entered;
-  const existing = allWordCards().find((card) => (
+  const existing = rawWordCards().find((card) => (
     card.id !== editingId
       && !card.subcardOnly
       && normalizeWordAnswer(effectiveWord(card)) === lemma
@@ -1153,12 +1161,27 @@ function cardEnglishTokens(card) {
   return englishTokens(effectiveWord(card));
 }
 
-function findAutomaticDependency(token, editingId) {
-  const cards = allWordCards().filter((card) => card.id !== editingId);
+function createAutomaticDependencyLookup(editingId = "") {
+  const exact = new Map();
+  const forms = new Map();
+  rawWordCards().forEach((card) => {
+    if (card.id === editingId) return;
+    const word = normalizeWordAnswer(effectiveWord(card));
+    if (word && !exact.has(word)) exact.set(word, card);
+    if (!card.subcardOnly) return;
+    cardEnglishTokens(card).forEach((token) => {
+      if (!forms.has(token)) forms.set(token, card);
+    });
+  });
+  return { exact, forms };
+}
+
+function findAutomaticDependency(token, editingId = "", lookup = null) {
+  const index = lookup || createAutomaticDependencyLookup(editingId);
   const lemma = wordFormLemmas.get(token);
-  return (lemma && cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === lemma))
-    || cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === token)
-    || cards.find((card) => card.subcardOnly && cardEnglishTokens(card).includes(token))
+  return (lemma && index.exact.get(lemma))
+    || index.exact.get(token)
+    || index.forms.get(token)
     || null;
 }
 
@@ -1173,12 +1196,15 @@ function dependencyTokensForCard(front, back) {
 }
 
 function automaticDependencyIds(front, back, editingId = "") {
+  const lookup = createAutomaticDependencyLookup(editingId);
   return [...new Set(dependencyTokensForCard(front, back)
-    .map((token) => findAutomaticDependency(token, editingId)?.id)
+    .map((token) => findAutomaticDependency(token, editingId, lookup)?.id)
     .filter(Boolean))];
 }
 
 function updateAutomaticDependencies() {
+  window.clearTimeout(dependencyUpdateTimer);
+  dependencyUpdateTimer = null;
   if (!wordDeck) {
     els.cardDependencyStatus.textContent = "Словарь загружается — зависимости появятся автоматически.";
     return;
@@ -1188,8 +1214,9 @@ function updateAutomaticDependencies() {
   const manualIds = editingChildIds.filter((id) => !previousAuto.has(id));
   const found = [];
   const missing = [];
+  const lookup = createAutomaticDependencyLookup(els.cardEditId.value);
   tokens.forEach((token) => {
-    const card = findAutomaticDependency(token, els.cardEditId.value);
+    const card = findAutomaticDependency(token, els.cardEditId.value, lookup);
     if (card) found.push(card.id);
     else missing.push(token);
   });
@@ -1305,8 +1332,9 @@ function resolveWaitingCustomCards() {
     if (!card || card.deleted || !card.unresolvedDependencies?.length) return;
     const resolvedIds = [];
     const remaining = [];
+    const lookup = createAutomaticDependencyLookup(card.id);
     card.unresolvedDependencies.forEach((token) => {
-      const dependency = findAutomaticDependency(token, card.id);
+      const dependency = findAutomaticDependency(token, card.id, lookup);
       if (dependency) resolvedIds.push(dependency.id);
       else remaining.push(token);
     });
@@ -1364,7 +1392,9 @@ function beginCardEdit(cardId) {
 
 function coursePreviewEntries() {
   const baseCards = allWordCards();
-  const trainableIds = new Set(trainableWordCards().map((card) => card.id));
+  const trainableIds = new Set(baseCards
+    .filter((card) => !card.subcardOnly || card.irregularForms)
+    .map((card) => card.id));
   const emittedIds = new Set();
   const entries = [];
 
@@ -2483,15 +2513,29 @@ els.cardForm.addEventListener("submit", (event) => {
 els.cardFormCancel.addEventListener("click", resetCardForm);
 
 els.cardLinkSearch.addEventListener("input", renderLinkSearchResults);
+function scheduleAutomaticDependencyUpdate() {
+  window.clearTimeout(dependencyUpdateTimer);
+  dependencyUpdateTimer = window.setTimeout(() => {
+    dependencyUpdateTimer = null;
+    updateAutomaticDependencies();
+  }, 180);
+}
+
 function updateCardWordEditors() {
-  updateAutomaticDependencies();
+  scheduleAutomaticDependencyUpdate();
   updateCardWordAnalysis();
 }
 
 els.cardWord.addEventListener("input", updateCardWordEditors);
-els.cardWord.addEventListener("change", updateCardWordEditors);
-els.cardWord.addEventListener("focus", updateCardWordEditors);
-els.cardTranslations.addEventListener("input", updateAutomaticDependencies);
+els.cardWord.addEventListener("change", () => {
+  updateAutomaticDependencies();
+  updateCardWordAnalysis();
+});
+els.cardWord.addEventListener("focus", () => {
+  updateAutomaticDependencies();
+  updateCardWordAnalysis();
+});
+els.cardTranslations.addEventListener("input", scheduleAutomaticDependencyUpdate);
 els.cardTranslations.addEventListener("change", updateAutomaticDependencies);
 els.cardTranslations.addEventListener("focus", updateAutomaticDependencies);
 els.cardWord.addEventListener("blur", () => {
