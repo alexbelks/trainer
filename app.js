@@ -35,6 +35,7 @@ const els = {
   cardDirection: document.querySelector("#card-direction"),
   cardAnswerMode: document.querySelector("#card-answer-mode"),
   cardCoursePosition: document.querySelector("#card-course-position"),
+  cardPositionSettings: document.querySelector("#card-position-settings"),
   cardMarkdown: document.querySelector("#card-markdown"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
   cardDependencyStatus: document.querySelector("#card-dependency-status"),
@@ -237,6 +238,7 @@ let cardListPage = 0;
 let editingChildIds = [];
 let editingAutoChildIds = [];
 let editingMissingDependencies = [];
+let pendingCardInsertPosition = null;
 let graphBrowseId = null;
 let graphHistory = [];
 let lastAnalyzedCardWord = "";
@@ -1052,11 +1054,13 @@ function setCardFormMessage(message = "", error = false) {
 
 function resetCardForm() {
   els.cardForm.reset();
+  pendingCardInsertPosition = null;
   els.cardEditId.value = "";
   editingChildIds = [];
   editingAutoChildIds = [];
   editingMissingDependencies = [];
   els.cardWaitDependencies.checked = true;
+  els.cardPositionSettings.open = false;
   els.cardDirection.value = "inherit";
   els.cardAnswerMode.value = "inherit";
   els.cardFormTitle.textContent = "Добавить карточку";
@@ -1324,6 +1328,7 @@ function resolveWaitingCustomCards() {
 
 function beginCardEdit(cardId) {
   if (!canEditSharedDeck) return;
+  pendingCardInsertPosition = null;
   const card = findWordCard(cardId);
   if (!card) return;
   els.cardEditId.value = card.id;
@@ -1340,6 +1345,7 @@ function beginCardEdit(cardId) {
   els.cardDirection.value = cardSettingOverride(card, "directionOverride", CARD_DIRECTIONS);
   els.cardAnswerMode.value = cardSettingOverride(card, "answerModeOverride", CARD_ANSWER_MODES);
   els.cardCoursePosition.value = coursePositionOverride(card) ?? "";
+  els.cardPositionSettings.open = coursePositionOverride(card) !== null;
   els.cardWaitDependencies.checked = followsWithDependencies(card);
   els.cardFormTitle.textContent = "Изменить карточку";
   els.cardSave.textContent = "Сохранить";
@@ -1356,11 +1362,50 @@ function beginCardEdit(cardId) {
   els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
 
-function createCardListItem(card) {
+function coursePreviewEntries() {
+  const baseCards = allWordCards();
+  const trainableIds = new Set(trainableWordCards().map((card) => card.id));
+  const emittedIds = new Set();
+  const entries = [];
+
+  const appendCard = (card, insertPositionAfterRoot, dependencyOf = null, depth = 0) => {
+    if (!card || emittedIds.has(card.id)) return;
+    emittedIds.add(card.id);
+    entries.push({ card, insertPositionAfterRoot, dependencyOf, depth });
+    if (!followsWithDependencies(card)) return;
+    childIdsFor(card.id).forEach((childId) => {
+      const child = findWordCard(childId);
+      if (!child || !trainableIds.has(child.id) || srsData.states[wordStateKey(child)]) return;
+      appendCard(child, insertPositionAfterRoot, card.id, depth + 1);
+    });
+  };
+
+  let trainableCardsSeen = 0;
+  baseCards.forEach((card) => {
+    const trainable = trainableIds.has(card.id);
+    const insertPositionAfterRoot = trainableCardsSeen + (trainable ? 2 : 1);
+    appendCard(card, insertPositionAfterRoot);
+    if (trainable) trainableCardsSeen += 1;
+  });
+  return entries;
+}
+
+function createCardListItem(entry) {
+  const { card, dependencyOf, depth } = entry;
   const item = document.createElement("article");
   item.className = "card-list-item";
+  if (dependencyOf) {
+    item.classList.add("dependency-preview", `dependency-depth-${Math.min(depth, 3)}`);
+  }
 
   const text = document.createElement("div");
+  if (dependencyOf) {
+    const dependencyLabel = document.createElement("span");
+    const parent = findWordCard(dependencyOf);
+    dependencyLabel.className = "dependency-preview-label";
+    dependencyLabel.textContent = `Пойдёт следом за «${parent ? effectiveWord(parent) : "связанной карточкой"}»`;
+    text.append(dependencyLabel);
+  }
   const word = document.createElement("strong");
   word.textContent = effectiveWord(card);
   const translations = document.createElement("p");
@@ -1421,20 +1466,79 @@ function createCardListItem(card) {
   return item;
 }
 
+function beginCardInsert(coursePosition) {
+  if (!canEditSharedDeck) return;
+  resetCardForm();
+  pendingCardInsertPosition = coursePosition;
+  els.cardCoursePosition.value = String(coursePosition);
+  els.cardManager.open = true;
+  setCardFormMessage(`Новая карточка будет вставлена сюда — позиция курса ${coursePosition}.`);
+  els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  els.cardWord.focus();
+}
+
+function makeRoomAtCoursePosition(coursePosition, updatedAt) {
+  let customChanged = false;
+  let overridesChanged = false;
+  allWordCards().forEach((card) => {
+    const position = coursePositionOverride(card);
+    if (position === null || position < coursePosition) return;
+    if (card.custom) {
+      customWords[card.id] = { ...card, coursePosition: position + 1, updatedAt };
+      customChanged = true;
+    } else {
+      wordOverrides[card.id] = {
+        ...(wordOverrides[card.id] || {}),
+        coursePosition: position + 1,
+        updatedAt,
+      };
+      overridesChanged = true;
+    }
+  });
+  if (customChanged) saveCustomWords();
+  if (overridesChanged) saveWordOverrides();
+}
+
+function createCardInsertControl(coursePosition) {
+  const row = document.createElement("div");
+  row.className = "card-insert-row";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "card-insert-button";
+  button.textContent = "+";
+  button.title = "Добавить карточку сюда";
+  button.setAttribute("aria-label", `Добавить карточку на позицию ${coursePosition}`);
+  button.addEventListener("click", () => beginCardInsert(coursePosition));
+  row.append(button);
+  return row;
+}
+
 function renderCardList() {
   if (!els.cardList) return;
   const query = normalizeWordAnswer(els.cardSearch.value);
-  const cards = allWordCards().filter((card) => {
+  const sequence = coursePreviewEntries();
+  const entries = sequence.filter(({ card }) => {
     if (!query) return true;
     const searchable = [effectiveWord(card), ...effectiveTranslations(card)]
       .map(normalizeWordAnswer)
       .join(" ");
     return searchable.includes(query);
   });
-  const pageCount = Math.max(1, Math.ceil(cards.length / CARD_LIST_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(entries.length / CARD_LIST_PAGE_SIZE));
   cardListPage = Math.max(0, Math.min(cardListPage, pageCount - 1));
-  const visible = cards.slice(cardListPage * CARD_LIST_PAGE_SIZE, (cardListPage + 1) * CARD_LIST_PAGE_SIZE);
-  els.cardList.replaceChildren(...visible.map(createCardListItem));
+  const pageStart = cardListPage * CARD_LIST_PAGE_SIZE;
+  const visible = entries.slice(pageStart, pageStart + CARD_LIST_PAGE_SIZE);
+  const content = document.createDocumentFragment();
+  if (canEditSharedDeck && !query && cardListPage === 0) content.append(createCardInsertControl(1));
+  visible.forEach((entry, localIndex) => {
+    content.append(createCardListItem(entry));
+    if (!canEditSharedDeck || query) return;
+    const sequenceIndex = pageStart + localIndex;
+    const nextEntry = sequence[sequenceIndex + 1];
+    const groupEndsHere = !nextEntry || nextEntry.depth === 0;
+    if (groupEndsHere) content.append(createCardInsertControl(entry.insertPositionAfterRoot));
+  });
+  els.cardList.replaceChildren(content);
   if (!visible.length) {
     const empty = document.createElement("p");
     empty.className = "card-list-empty";
@@ -1442,7 +1546,8 @@ function renderCardList() {
     els.cardList.append(empty);
   }
   const customCount = activeCustomWords().length;
-  els.cardListCount.textContent = `Всего: ${allWordCards().length}. Своих: ${customCount}. Найдено: ${cards.length}.`;
+  const dependentCount = sequence.filter((entry) => entry.dependencyOf).length;
+  els.cardListCount.textContent = `Всего: ${sequence.length}. Своих: ${customCount}. Следом по связям: ${dependentCount}. Найдено: ${entries.length}.`;
   els.cardPageStatus.textContent = `${cardListPage + 1} из ${pageCount}`;
   els.cardPagePrev.disabled = cardListPage === 0;
   els.cardPageNext.disabled = cardListPage >= pageCount - 1;
@@ -2269,6 +2374,9 @@ els.cardForm.addEventListener("submit", (event) => {
   }
   const now = Date.now();
   const cardId = els.cardEditId.value;
+  const insertedFromList = !cardId
+    && pendingCardInsertPosition !== null
+    && coursePosition === pendingCardInsertPosition;
   let frequencyRank = frequencyRankForWord(word);
   let normalizationNotice = "";
   if (!cardId && isSingleEnglishWord(word)) {
@@ -2291,6 +2399,9 @@ els.cardForm.addEventListener("submit", (event) => {
     if (analysis.kind === "form") normalizationNotice = ` Форма «${analysis.entered}» сохранена как «${analysis.lemma}».`;
   }
   if (!cardId) {
+    if (insertedFromList) {
+      makeRoomAtCoursePosition(coursePosition, now);
+    }
     const id = typeof crypto.randomUUID === "function"
       ? `custom-${crypto.randomUUID()}`
       : `custom-${now}-${Math.random().toString(36).slice(2)}`;
@@ -2365,7 +2476,7 @@ els.cardForm.addEventListener("submit", (event) => {
     resetCardForm();
     setCardFormMessage("Изменения сохранены.");
   }
-  cardListPage = 0;
+  if (!insertedFromList) cardListPage = 0;
   renderCardList();
 });
 
