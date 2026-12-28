@@ -1223,14 +1223,16 @@ function syncDeckUi() {
 
 async function loadWordDeck() {
   try {
-    const [wordsResponse, irregularResponse] = await Promise.all([
-      fetch("./words.json"),
-      fetch("./irregular-verbs.json"),
-    ]);
+    const wordsResponse = await fetch("./words.json");
     if (!wordsResponse.ok) throw new Error(`words.json: HTTP ${wordsResponse.status}`);
-    if (!irregularResponse.ok) throw new Error(`irregular-verbs.json: HTTP ${irregularResponse.status}`);
     wordDeck = await wordsResponse.json();
-    installIrregularVerbs(wordDeck, await irregularResponse.json());
+    try {
+      const irregularResponse = await fetch("./irregular-verbs.json");
+      if (!irregularResponse.ok) throw new Error(`HTTP ${irregularResponse.status}`);
+      installIrregularVerbs(wordDeck, await irregularResponse.json());
+    } catch (irregularError) {
+      console.warn("Подкарточки неправильных глаголов временно недоступны:", irregularError);
+    }
     renderCardList();
     renderLinkEditor();
     renderLinkSearchResults();
