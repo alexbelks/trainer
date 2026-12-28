@@ -865,6 +865,7 @@ function updateCardWordAnalysis() {
     lastAnalyzedCardWord = normalized;
   }
   els.cardConfirmLemmaRow.hidden = true;
+  els.cardConfirmLemmaText.textContent = "Считать введённое слово основной формой";
   if (!normalized) {
     els.cardWordAnalysis.textContent = "Для одиночного слова будет проверена основная форма и частотность.";
     return;
@@ -905,7 +906,9 @@ function cardEnglishTokens(card) {
 
 function findAutomaticDependency(token, editingId) {
   const cards = allWordCards().filter((card) => card.id !== editingId);
-  return cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === token)
+  const lemma = wordFormLemmas.get(token);
+  return (lemma && cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === lemma))
+    || cards.find((card) => normalizeWordAnswer(effectiveWord(card)) === token)
     || cards.find((card) => card.subcardOnly && cardEnglishTokens(card).includes(token))
     || null;
 }
