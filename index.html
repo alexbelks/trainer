@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=25" />
+    <link rel="stylesheet" href="./styles.css?v=26" />
     <title>Считай!</title>
   </head>
   <body>
@@ -130,6 +130,11 @@
                   Русская сторона — по одному варианту в строке
                   <textarea id="card-translations" rows="3" required></textarea>
                 </label>
+                <label class="toggle-row">
+                  <input id="card-markdown" type="checkbox" />
+                  Оформлять обратную сторону как Markdown
+                </label>
+                <p class="settings-note markdown-help"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>- список</code> · <code>&gt; цитата</code>. Для Markdown автоматически используется режим «Только карточка».</p>
                 <div class="card-presentation-settings">
                   <label class="select-setting">
                     Показывать сначала для этой карточки
@@ -281,6 +286,11 @@
           <p class="settings-note">Можно написать <code>-&gt;</code> — при сохранении получится →.</p>
           <label for="word-translations">Переводы — по одному в строке</label>
           <textarea id="word-translations" rows="4" required></textarea>
+          <label class="toggle-row">
+            <input id="word-edit-markdown" type="checkbox" />
+            Оформлять обратную сторону как Markdown
+          </label>
+          <p class="settings-note markdown-help"><code># Заголовок</code> · <code>**жирный**</code> · <code>*курсив*</code> · <code>- список</code> · <code>&gt; цитата</code>. Для Markdown автоматически используется режим «Только карточка».</p>
           <label class="select-setting">
             Показывать сначала для этой карточки
             <select id="word-edit-direction">
@@ -333,7 +343,7 @@
               <button id="word-graph-close" class="small-button secondary" type="button">Закрыть</button>
             </div>
             <strong id="word-graph-word" class="word-graph-word"></strong>
-            <p id="word-graph-translations" class="word-graph-translations"></p>
+            <div id="word-graph-translations" class="word-graph-translations"></div>
             <div id="word-graph-children" class="word-graph-group"></div>
             <div id="word-graph-parents" class="word-graph-group"></div>
           </section>
@@ -356,8 +366,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=25" defer></script>
-    <script src="./app.js?v=25" defer></script>
-    <script src="./sync.js?v=25" defer></script>
+    <script src="./srs.js?v=26" defer></script>
+    <script src="./app.js?v=26" defer></script>
+    <script src="./sync.js?v=26" defer></script>
   </body>
 </html>

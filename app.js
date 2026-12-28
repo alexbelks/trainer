@@ -18,6 +18,7 @@ const els = {
   wordEditDirection: document.querySelector("#word-edit-direction"),
   wordEditAnswerMode: document.querySelector("#word-edit-answer-mode"),
   wordEditCoursePosition: document.querySelector("#word-edit-course-position"),
+  wordEditMarkdown: document.querySelector("#word-edit-markdown"),
   wordEditorReset: document.querySelector("#word-editor-reset"),
   wordEditorCancel: document.querySelector("#word-editor-cancel"),
   cardManager: document.querySelector("#card-manager"),
@@ -34,6 +35,7 @@ const els = {
   cardDirection: document.querySelector("#card-direction"),
   cardAnswerMode: document.querySelector("#card-answer-mode"),
   cardCoursePosition: document.querySelector("#card-course-position"),
+  cardMarkdown: document.querySelector("#card-markdown"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
   cardDependencyStatus: document.querySelector("#card-dependency-status"),
   cardWaitDependencies: document.querySelector("#card-wait-dependencies"),
@@ -449,6 +451,12 @@ function effectiveTranslations(card) {
   return override?.translations?.length ? override.translations : (card?.translations || []);
 }
 
+function usesMarkdown(card) {
+  const override = wordOverrides[card?.id];
+  if (typeof override?.markdown === "boolean") return override.markdown;
+  return card?.markdown === true;
+}
+
 const CARD_DIRECTIONS = ["both", "english-first", "russian-first"];
 const CARD_ANSWER_MODES = ["russian-input", "always-input", "cards"];
 
@@ -488,6 +496,11 @@ function unresolvedDependencies(card) {
 
 function parseTranslations(value) {
   return [...new Set(String(value).split(/\r?\n/).map((item) => item.trim()).filter(Boolean))];
+}
+
+function parseCardBack(value, markdown) {
+  const text = String(value).trim();
+  return markdown ? (text ? [text] : []) : parseTranslations(text);
 }
 
 function activeCustomWords() {
@@ -674,7 +687,8 @@ function renderGraphBrowser() {
   }
   els.wordGraphBrowser.hidden = false;
   els.wordGraphWord.textContent = effectiveWord(card);
-  els.wordGraphTranslations.textContent = effectiveTranslations(card).join(" · ");
+  if (usesMarkdown(card)) renderMarkdown(els.wordGraphTranslations, effectiveTranslations(card).join("\n"));
+  else renderPlainText(els.wordGraphTranslations, effectiveTranslations(card).join(" · "));
   renderGraphGroup(els.wordGraphChildren, "Подкарточки", childCardsFor(card.id));
   renderGraphGroup(els.wordGraphParents, "Связана с карточками", parentCardsFor(card.id));
   els.wordGraphBack.disabled = graphHistory.length === 0;
@@ -699,14 +713,123 @@ function renderCurrentWordRelations() {
   els.wordRelations.hidden = children.length === 0;
 }
 
+function appendMarkdownInline(parent, value) {
+  const text = String(value);
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_)/g;
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > cursor) parent.append(document.createTextNode(text.slice(cursor, match.index)));
+    const token = match[0];
+    let element;
+    if (token.startsWith("`")) element = document.createElement("code");
+    else if (token.startsWith("**") || token.startsWith("__")) element = document.createElement("strong");
+    else element = document.createElement("em");
+    const edge = token.startsWith("**") || token.startsWith("__") ? 2 : 1;
+    element.textContent = token.slice(edge, -edge);
+    parent.append(element);
+    cursor = match.index + token.length;
+  }
+  if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+}
+
+function isMarkdownBlockStart(line) {
+  return /^\s*(?:```|#{1,3}\s+|[-*_]{3,}\s*$|>\s?|[-+*]\s+|\d+\.\s+)/.test(line);
+}
+
+function renderMarkdown(target, value) {
+  target.replaceChildren();
+  target.classList.add("markdown-content");
+  const lines = String(value).replace(/\r\n?/g, "\n").split("\n");
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    if (/^\s*```/.test(line)) {
+      index += 1;
+      const codeLines = [];
+      while (index < lines.length && !/^\s*```/.test(lines[index])) codeLines.push(lines[index++]);
+      if (index < lines.length) index += 1;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.append(code);
+      target.append(pre);
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const element = document.createElement(`h${heading[1].length + 1}`);
+      appendMarkdownInline(element, heading[2]);
+      target.append(element);
+      index += 1;
+      continue;
+    }
+    if (/^\s*[-*_]{3,}\s*$/.test(line)) {
+      target.append(document.createElement("hr"));
+      index += 1;
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      const quote = document.createElement("blockquote");
+      const parts = [];
+      while (index < lines.length && /^\s*>/.test(lines[index])) parts.push(lines[index++].replace(/^\s*>\s?/, ""));
+      appendMarkdownInline(quote, parts.join(" "));
+      target.append(quote);
+      continue;
+    }
+    const unordered = /^\s*[-+*]\s+/.test(line);
+    const ordered = /^\s*\d+\.\s+/.test(line);
+    if (unordered || ordered) {
+      const list = document.createElement(ordered ? "ol" : "ul");
+      const itemPattern = ordered ? /^\s*\d+\.\s+(.+)$/ : /^\s*[-+*]\s+(.+)$/;
+      while (index < lines.length) {
+        const itemMatch = lines[index].match(itemPattern);
+        if (!itemMatch) break;
+        const item = document.createElement("li");
+        appendMarkdownInline(item, itemMatch[1]);
+        list.append(item);
+        index += 1;
+      }
+      target.append(list);
+      continue;
+    }
+    const paragraphLines = [line.trim()];
+    index += 1;
+    while (index < lines.length && lines[index].trim() && !isMarkdownBlockStart(lines[index])) {
+      paragraphLines.push(lines[index].trim());
+      index += 1;
+    }
+    const paragraph = document.createElement("p");
+    appendMarkdownInline(paragraph, paragraphLines.join(" "));
+    target.append(paragraph);
+  }
+}
+
+function renderPlainText(target, value) {
+  target.classList.remove("markdown-content");
+  target.textContent = value;
+}
+
 function renderCurrentWordText() {
   if (!currentWord) return;
   const translations = effectiveTranslations(currentWord);
   const isEnglishFirst = currentWordDirection === "english-first";
   const word = effectiveWord(currentWord);
-  els.wordPrompt.textContent = isEnglishFirst ? word : translations[0];
-  const separator = effectiveCardAnswerMode(currentWord) === "cards" ? "\n" : " · ";
-  els.wordAnswer.textContent = isEnglishFirst ? translations.join(separator) : word;
+  const markdown = usesMarkdown(currentWord);
+  const separator = markdown || effectiveCardAnswerMode(currentWord) === "cards" ? "\n" : " · ";
+  const back = translations.join(separator);
+  if (isEnglishFirst) {
+    renderPlainText(els.wordPrompt, word);
+    if (markdown) renderMarkdown(els.wordAnswer, back);
+    else renderPlainText(els.wordAnswer, back);
+  } else {
+    if (markdown) renderMarkdown(els.wordPrompt, back);
+    else renderPlainText(els.wordPrompt, translations[0]);
+    renderPlainText(els.wordAnswer, word);
+  }
 }
 
 function saveWordOverrides() {
@@ -771,7 +894,7 @@ function pickWordCard() {
 
 function shouldTypeWordAnswer() {
   const answerMode = effectiveCardAnswerMode(currentWord);
-  if (answerMode === "cards") return false;
+  if (answerMode === "cards" || usesMarkdown(currentWord)) return false;
   return answerMode === "always-input" || currentWordDirection === "russian-first";
 }
 
@@ -1117,6 +1240,7 @@ function beginCardEdit(cardId) {
   editingMissingDependencies = [];
   els.cardWord.value = effectiveWord(card);
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
+  els.cardMarkdown.checked = usesMarkdown(card);
   els.cardDirection.value = cardSettingOverride(card, "directionOverride", CARD_DIRECTIONS);
   els.cardAnswerMode.value = cardSettingOverride(card, "answerModeOverride", CARD_ANSWER_MODES);
   els.cardCoursePosition.value = coursePositionOverride(card) ?? "";
@@ -1144,7 +1268,10 @@ function createCardListItem(card) {
   const word = document.createElement("strong");
   word.textContent = effectiveWord(card);
   const translations = document.createElement("p");
-  translations.textContent = effectiveTranslations(card).join(" · ");
+  const translationText = effectiveTranslations(card).join(usesMarkdown(card) ? " " : " · ");
+  translations.textContent = usesMarkdown(card)
+    ? translationText.replace(/```[\s\S]*?```/g, " [код] ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()
+    : translationText;
   const meta = document.createElement("span");
   const state = srsData.states[wordStateKey(card)];
   const linkCount = childIdsFor(card.id).length;
@@ -1904,6 +2031,7 @@ els.wordEdit.addEventListener("click", () => {
   if (!currentWord || !canEditSharedDeck) return;
   els.wordEditWord.value = effectiveWord(currentWord);
   els.wordTranslations.value = effectiveTranslations(currentWord).join("\n");
+  els.wordEditMarkdown.checked = usesMarkdown(currentWord);
   els.wordEditDirection.value = cardSettingOverride(currentWord, "directionOverride", CARD_DIRECTIONS);
   els.wordEditAnswerMode.value = cardSettingOverride(currentWord, "answerModeOverride", CARD_ANSWER_MODES);
   els.wordEditCoursePosition.value = coursePositionOverride(currentWord) ?? "";
@@ -1916,9 +2044,12 @@ els.wordEditor.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!currentWord || !canEditSharedDeck) return;
   const word = formatCardArrows(els.wordEditWord.value);
-  const translations = parseTranslations(els.wordTranslations.value);
+  const markdown = els.wordEditMarkdown.checked;
+  const translations = parseCardBack(els.wordTranslations.value, markdown);
   const directionOverride = CARD_DIRECTIONS.includes(els.wordEditDirection.value) ? els.wordEditDirection.value : "inherit";
-  const answerModeOverride = CARD_ANSWER_MODES.includes(els.wordEditAnswerMode.value) ? els.wordEditAnswerMode.value : "inherit";
+  const answerModeOverride = markdown
+    ? "cards"
+    : (CARD_ANSWER_MODES.includes(els.wordEditAnswerMode.value) ? els.wordEditAnswerMode.value : "inherit");
   const coursePosition = parseCoursePosition(els.wordEditCoursePosition.value);
   if (!word || !translations.length) {
     els.wordFeedback.textContent = "Заполните обе стороны карточки.";
@@ -1934,6 +2065,7 @@ els.wordEditor.addEventListener("submit", (event) => {
       directionOverride,
       answerModeOverride,
       coursePosition,
+      markdown,
       frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
       updatedAt: now,
     };
@@ -1947,6 +2079,7 @@ els.wordEditor.addEventListener("submit", (event) => {
       directionOverride,
       answerModeOverride,
       coursePosition,
+      markdown,
       updatedAt: now,
     };
     saveWordOverrides();
@@ -1991,10 +2124,13 @@ els.cardForm.addEventListener("submit", (event) => {
   if (!canEditSharedDeck) return;
   updateAutomaticDependencies();
   let word = formatCardArrows(els.cardWord.value);
-  const translations = parseTranslations(els.cardTranslations.value);
+  const markdown = els.cardMarkdown.checked;
+  const translations = parseCardBack(els.cardTranslations.value, markdown);
   const waitForDependencies = els.cardWaitDependencies.checked;
   const directionOverride = CARD_DIRECTIONS.includes(els.cardDirection.value) ? els.cardDirection.value : "inherit";
-  const answerModeOverride = CARD_ANSWER_MODES.includes(els.cardAnswerMode.value) ? els.cardAnswerMode.value : "inherit";
+  const answerModeOverride = markdown
+    ? "cards"
+    : (CARD_ANSWER_MODES.includes(els.cardAnswerMode.value) ? els.cardAnswerMode.value : "inherit");
   const coursePosition = parseCoursePosition(els.cardCoursePosition.value);
   const missingDependencies = [...editingMissingDependencies];
   if (!word || !translations.length) {
@@ -2040,6 +2176,7 @@ els.cardForm.addEventListener("submit", (event) => {
       directionOverride,
       answerModeOverride,
       coursePosition,
+      markdown,
       unresolvedDependencies: missingDependencies,
       createdAt: now,
       updatedAt: now,
@@ -2067,6 +2204,7 @@ els.cardForm.addEventListener("submit", (event) => {
         directionOverride,
         answerModeOverride,
         coursePosition,
+        markdown,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };
@@ -2080,6 +2218,7 @@ els.cardForm.addEventListener("submit", (event) => {
         directionOverride,
         answerModeOverride,
         coursePosition,
+        markdown,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };
@@ -2116,6 +2255,12 @@ els.wordEditWord.addEventListener("blur", () => {
   els.wordEditWord.value = formatCardArrows(els.wordEditWord.value);
 });
 els.cardConfirmLemma.addEventListener("change", () => setCardFormMessage());
+els.cardMarkdown.addEventListener("change", () => {
+  if (els.cardMarkdown.checked) els.cardAnswerMode.value = "cards";
+});
+els.wordEditMarkdown.addEventListener("change", () => {
+  if (els.wordEditMarkdown.checked) els.wordEditAnswerMode.value = "cards";
+});
 
 els.cardSearch.addEventListener("input", () => {
   cardListPage = 0;
