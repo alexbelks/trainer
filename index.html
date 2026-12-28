@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=24" />
+    <link rel="stylesheet" href="./styles.css?v=25" />
     <title>Считай!</title>
   </head>
   <body>
@@ -151,6 +151,11 @@
                   </label>
                 </div>
                 <p class="settings-note">Для теории выберите лицевую сторону первой и режим «Только карточка».</p>
+                <label>
+                  Позиция первого появления в курсе
+                  <input id="card-course-position" type="number" min="1" step="1" inputmode="numeric" placeholder="Автоматически" />
+                </label>
+                <p class="settings-note">Оставьте пустым для порядка по частотности. Позиция влияет только на первое появление; повторения рассчитываются отдельно.</p>
                 <fieldset class="card-links-editor">
                   <legend>Подкарточки</legend>
                   <p class="settings-note">Слова из фразы находятся автоматически. Неизвестные зависимости можно добавить вручную.</p>
@@ -294,6 +299,8 @@
               <option value="cards">Только карточка</option>
             </select>
           </label>
+          <label for="word-edit-course-position">Позиция первого появления в курсе</label>
+          <input id="word-edit-course-position" type="number" min="1" step="1" inputmode="numeric" placeholder="Автоматически" />
           <div class="word-editor-actions">
             <button class="small-button" type="submit">Сохранить</button>
             <button id="word-editor-reset" class="small-button secondary" type="button">Вернуть исходный</button>
@@ -349,8 +356,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=24" defer></script>
-    <script src="./app.js?v=24" defer></script>
-    <script src="./sync.js?v=24" defer></script>
+    <script src="./srs.js?v=25" defer></script>
+    <script src="./app.js?v=25" defer></script>
+    <script src="./sync.js?v=25" defer></script>
   </body>
 </html>

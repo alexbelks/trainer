@@ -17,6 +17,7 @@ const els = {
   wordTranslations: document.querySelector("#word-translations"),
   wordEditDirection: document.querySelector("#word-edit-direction"),
   wordEditAnswerMode: document.querySelector("#word-edit-answer-mode"),
+  wordEditCoursePosition: document.querySelector("#word-edit-course-position"),
   wordEditorReset: document.querySelector("#word-editor-reset"),
   wordEditorCancel: document.querySelector("#word-editor-cancel"),
   cardManager: document.querySelector("#card-manager"),
@@ -32,6 +33,7 @@ const els = {
   cardTranslations: document.querySelector("#card-translations"),
   cardDirection: document.querySelector("#card-direction"),
   cardAnswerMode: document.querySelector("#card-answer-mode"),
+  cardCoursePosition: document.querySelector("#card-course-position"),
   cardLinkSelected: document.querySelector("#card-link-selected"),
   cardDependencyStatus: document.querySelector("#card-dependency-status"),
   cardWaitDependencies: document.querySelector("#card-wait-dependencies"),
@@ -515,7 +517,18 @@ function customCardDeckPosition(card) {
   return position + 0.5;
 }
 
+function parseCoursePosition(value) {
+  const position = Number(value);
+  return Number.isInteger(position) && position >= 1 ? position : null;
+}
+
+function coursePositionOverride(card) {
+  return parseCoursePosition(wordOverrides[card?.id]?.coursePosition ?? card?.coursePosition);
+}
+
 function cardDeckPosition(card) {
+  const manualPosition = coursePositionOverride(card);
+  if (manualPosition !== null) return manualPosition;
   if (card.custom) return customCardDeckPosition(card);
   return Number(card.rank) || Number.POSITIVE_INFINITY;
 }
@@ -740,6 +753,7 @@ function pickWordCard() {
     !srsData.states[wordStateKey(card)]
       && waitsForDependencies(card)
       && dependencyCardsForWaiting(card).length > 0
+      && coursePositionOverride(card) === null
   ));
   if (newlyUnlocked) return newlyUnlocked;
   const due = cards
@@ -1105,6 +1119,7 @@ function beginCardEdit(cardId) {
   els.cardTranslations.value = effectiveTranslations(card).join("\n");
   els.cardDirection.value = cardSettingOverride(card, "directionOverride", CARD_DIRECTIONS);
   els.cardAnswerMode.value = cardSettingOverride(card, "answerModeOverride", CARD_ANSWER_MODES);
+  els.cardCoursePosition.value = coursePositionOverride(card) ?? "";
   els.cardWaitDependencies.checked = waitsForDependencies(card);
   els.cardFormTitle.textContent = "Изменить карточку";
   els.cardSave.textContent = "Сохранить";
@@ -1137,10 +1152,12 @@ function createCardListItem(card) {
   const frequencyMeta = card.custom && isSingleEnglishWord(effectiveWord(card))
     ? ` · ${formatFrequencyRank(Number(card.frequencyRank) || frequencyRankForWord(effectiveWord(card)))}`
     : "";
+  const coursePosition = coursePositionOverride(card);
+  const positionMeta = coursePosition === null ? "" : ` · позиция курса: ${coursePosition}`;
   const learningStatus = card.subcardOnly && !card.irregularForms
     ? "подкарточка"
     : (state ? "уже изучается" : (dependenciesReady(card) ? "новая" : "ожидает зависимости"));
-  meta.textContent = `${cardKind}${frequencyMeta} · ${learningStatus} · связей: ${linkCount}`;
+  meta.textContent = `${cardKind}${frequencyMeta}${positionMeta} · ${learningStatus} · связей: ${linkCount}`;
   text.append(word, translations, meta);
 
   const actions = document.createElement("div");
@@ -1251,7 +1268,9 @@ function createWordCard() {
         ? `Своя карточка · ${formatFrequencyRank(Number(currentWord.frequencyRank) || frequencyRankForWord(effectiveWord(currentWord)))}`
         : "Своя карточка")
       : `№ ${currentWord.rank} из ${trainableWordCards().length}`);
-  els.wordRank.textContent = `${position} · ${isNew ? "новая" : "повторение"}`;
+  const manualPosition = coursePositionOverride(currentWord);
+  const positionLabel = manualPosition === null ? position : `Позиция курса № ${manualPosition}`;
+  els.wordRank.textContent = `${positionLabel} · ${isNew ? "новая" : "повторение"}`;
   els.wordReveal.disabled = false;
   els.wordEdit.hidden = !canEditSharedDeck;
   els.wordEditor.hidden = true;
@@ -1887,6 +1906,7 @@ els.wordEdit.addEventListener("click", () => {
   els.wordTranslations.value = effectiveTranslations(currentWord).join("\n");
   els.wordEditDirection.value = cardSettingOverride(currentWord, "directionOverride", CARD_DIRECTIONS);
   els.wordEditAnswerMode.value = cardSettingOverride(currentWord, "answerModeOverride", CARD_ANSWER_MODES);
+  els.wordEditCoursePosition.value = coursePositionOverride(currentWord) ?? "";
   els.wordEditorReset.hidden = Boolean(currentWord.custom);
   els.wordEditor.hidden = false;
   els.wordEditWord.focus();
@@ -1899,6 +1919,7 @@ els.wordEditor.addEventListener("submit", (event) => {
   const translations = parseTranslations(els.wordTranslations.value);
   const directionOverride = CARD_DIRECTIONS.includes(els.wordEditDirection.value) ? els.wordEditDirection.value : "inherit";
   const answerModeOverride = CARD_ANSWER_MODES.includes(els.wordEditAnswerMode.value) ? els.wordEditAnswerMode.value : "inherit";
+  const coursePosition = parseCoursePosition(els.wordEditCoursePosition.value);
   if (!word || !translations.length) {
     els.wordFeedback.textContent = "Заполните обе стороны карточки.";
     els.wordFeedback.className = "feedback incorrect";
@@ -1912,6 +1933,7 @@ els.wordEditor.addEventListener("submit", (event) => {
       translations,
       directionOverride,
       answerModeOverride,
+      coursePosition,
       frequencyRank: isSingleEnglishWord(word) ? frequencyRankForWord(word) : null,
       updatedAt: now,
     };
@@ -1924,6 +1946,7 @@ els.wordEditor.addEventListener("submit", (event) => {
       translations,
       directionOverride,
       answerModeOverride,
+      coursePosition,
       updatedAt: now,
     };
     saveWordOverrides();
@@ -1972,6 +1995,7 @@ els.cardForm.addEventListener("submit", (event) => {
   const waitForDependencies = els.cardWaitDependencies.checked;
   const directionOverride = CARD_DIRECTIONS.includes(els.cardDirection.value) ? els.cardDirection.value : "inherit";
   const answerModeOverride = CARD_ANSWER_MODES.includes(els.cardAnswerMode.value) ? els.cardAnswerMode.value : "inherit";
+  const coursePosition = parseCoursePosition(els.cardCoursePosition.value);
   const missingDependencies = [...editingMissingDependencies];
   if (!word || !translations.length) {
     setCardFormMessage("Заполните английскую и русскую стороны.", true);
@@ -2015,6 +2039,7 @@ els.cardForm.addEventListener("submit", (event) => {
       waitForDependencies,
       directionOverride,
       answerModeOverride,
+      coursePosition,
       unresolvedDependencies: missingDependencies,
       createdAt: now,
       updatedAt: now,
@@ -2041,6 +2066,7 @@ els.cardForm.addEventListener("submit", (event) => {
         waitForDependencies,
         directionOverride,
         answerModeOverride,
+        coursePosition,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };
@@ -2053,6 +2079,7 @@ els.cardForm.addEventListener("submit", (event) => {
         waitForDependencies,
         directionOverride,
         answerModeOverride,
+        coursePosition,
         unresolvedDependencies: missingDependencies,
         updatedAt: now,
       };
