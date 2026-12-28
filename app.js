@@ -1202,6 +1202,85 @@ function automaticDependencyIds(front, back, editingId = "") {
     .filter(Boolean))];
 }
 
+async function addTranslatedDependencyCard(token, button) {
+  if (!canEditSharedDeck || button.disabled) return;
+  const existing = findAutomaticDependency(token, els.cardEditId.value);
+  if (existing) {
+    updateAutomaticDependencies();
+    return;
+  }
+  const analysis = analyzeCardWord(token);
+  const word = analysis.lemma || token;
+  button.disabled = true;
+  button.textContent = `${token}: переводим…`;
+  try {
+    const response = await fetch(`/api/translate?word=${encodeURIComponent(word)}`, {
+      credentials: "same-origin",
+    });
+    const value = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
+    const translations = [...new Set((value.translations || [])
+      .map((translation) => String(translation).trim())
+      .filter(Boolean))].slice(0, 3);
+    if (!translations.length) throw new Error("Перевод не найден");
+
+    if (analysis.existing) {
+      updateAutomaticDependencies();
+      return;
+    }
+    const now = Date.now();
+    const id = typeof crypto.randomUUID === "function"
+      ? `custom-${crypto.randomUUID()}`
+      : `custom-${now}-${Math.random().toString(36).slice(2)}`;
+    customWords[id] = {
+      id,
+      word,
+      translations,
+      d: 1,
+      custom: true,
+      frequencyRank: analysis.frequencyRank || frequencyRankForWord(word),
+      lemmaConfirmed: true,
+      followWithDependencies: false,
+      directionOverride: "inherit",
+      answerModeOverride: "inherit",
+      coursePosition: null,
+      markdown: false,
+      unresolvedDependencies: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    saveCustomWords();
+    resolveWaitingCustomCards();
+    updateAutomaticDependencies();
+    renderCardList();
+    setCardFormMessage(`Карточка «${word}» добавлена: ${translations.join(" · ")}.`);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = `+ ${token}`;
+    setCardFormMessage(`Не удалось перевести «${token}»: ${error.message}`, true);
+  }
+}
+
+function renderMissingDependencyButtons(tokens) {
+  els.cardDependencyStatus.replaceChildren();
+  els.cardDependencyStatus.append("Не найдены: ");
+  tokens.forEach((token) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "missing-dependency-button";
+    button.textContent = `+ ${token}`;
+    button.disabled = !canEditSharedDeck;
+    button.title = canEditSharedDeck
+      ? `Перевести и добавить карточку «${token}»`
+      : "Изменять общую колоду может только администратор";
+    button.addEventListener("click", () => addTranslatedDependencyCard(token, button));
+    els.cardDependencyStatus.append(button);
+  });
+  els.cardDependencyStatus.append(canEditSharedDeck
+    ? " Нажмите на слово, чтобы перевести и добавить карточку."
+    : " Добавить их может администратор колоды.");
+}
+
 function updateAutomaticDependencies() {
   window.clearTimeout(dependencyUpdateTimer);
   dependencyUpdateTimer = null;
@@ -1226,7 +1305,7 @@ function updateAutomaticDependencies() {
   if (!tokens.length) {
     els.cardDependencyStatus.textContent = "Английские слова на обеих сторонах будут найдены автоматически.";
   } else if (editingMissingDependencies.length) {
-    els.cardDependencyStatus.textContent = `Не найдены: ${editingMissingDependencies.join(", ")}. Их можно добавить в колоду позже.`;
+    renderMissingDependencyButtons(editingMissingDependencies);
   } else {
     els.cardDependencyStatus.textContent = `Автоматически найдено связанных карточек: ${editingAutoChildIds.length}.`;
   }

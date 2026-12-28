@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
 import mimetypes
 import os
@@ -17,7 +18,9 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +39,12 @@ STATIC_FILES = {
 }
 AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
 SHARED_DECK_KEYS = ("wordOverrides", "customWords", "wordLinks")
+TRANSLATION_URL = os.environ.get(
+    "TRAINER_TRANSLATION_URL",
+    "https://api.mymemory.translated.net/get",
+).strip()
+TRANSLATION_CACHE: dict[str, list[str]] = {}
+TRANSLATION_WORD_RE = re.compile(r"^[a-z]+(?:'[a-z]+)?$")
 
 
 def can_edit_deck(user: sqlite3.Row) -> bool:
@@ -222,7 +231,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
         return token
 
     def do_GET(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed_path = urlparse(self.path)
+        path = parsed_path.path
         if path == "/api/health":
             self.json_response(HTTPStatus.OK, {"ok": True})
             return
@@ -235,6 +245,28 @@ class TrainerHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     {"authenticated": True, "username": user["username"], "canEditDeck": can_edit_deck(user)},
                 )
+            return
+        if path == "/api/translate":
+            user = self.require_user()
+            if not user:
+                return
+            if not can_edit_deck(user):
+                self.json_response(HTTPStatus.FORBIDDEN, {"error": "Изменять общую колоду может только администратор"})
+                return
+            word = (parse_qs(parsed_path.query).get("word") or [""])[0].strip().casefold()
+            if not TRANSLATION_WORD_RE.fullmatch(word) or len(word) > 60:
+                self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Укажите одно английское слово"})
+                return
+            try:
+                translations = self.translate_word(word)
+            except (HTTPError, URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
+                print(f"Translation failed for {word!r}: {error}")
+                self.json_response(HTTPStatus.BAD_GATEWAY, {"error": "Сервис перевода временно недоступен"})
+                return
+            if not translations:
+                self.json_response(HTTPStatus.NOT_FOUND, {"error": "Перевод для этого слова не найден"})
+                return
+            self.json_response(HTTPStatus.OK, {"word": word, "translations": translations})
             return
         if path == "/api/sync":
             user = self.require_user()
@@ -267,6 +299,52 @@ class TrainerHandler(BaseHTTPRequestHandler):
             )
             return
         self.serve_static(path)
+
+    def translate_word(self, word: str) -> list[str]:
+        cached = TRANSLATION_CACHE.get(word)
+        if cached:
+            return cached
+        if not TRANSLATION_URL:
+            raise ValueError("translation service is disabled")
+        query = urlencode({"q": word, "langpair": "en|ru", "mt": "1"})
+        separator = "&" if "?" in TRANSLATION_URL else "?"
+        request = Request(
+            f"{TRANSLATION_URL}{separator}{query}",
+            headers={"Accept": "application/json", "User-Agent": "Trainer/1.0"},
+        )
+        with urlopen(request, timeout=8) as response:
+            payload = json.loads(response.read(256 * 1024).decode("utf-8"))
+
+        candidates: list[tuple[float, str]] = []
+        primary = payload.get("responseData", {}).get("translatedText")
+        if isinstance(primary, str):
+            candidates.append((10_000.0, primary))
+        for match in payload.get("matches", []):
+            if not isinstance(match, dict) or not isinstance(match.get("translation"), str):
+                continue
+            segment = str(match.get("segment") or "").strip().casefold()
+            if segment and segment != word:
+                continue
+            try:
+                quality = float(match.get("quality") or match.get("match") or 0)
+            except (TypeError, ValueError):
+                quality = 0
+            candidates.append((quality, match["translation"]))
+
+        translations: list[str] = []
+        seen: set[str] = set()
+        for _, candidate in sorted(candidates, key=lambda item: item[0], reverse=True):
+            cleaned = re.sub(r"\s+", " ", html.unescape(candidate)).strip(" .;,")
+            key = cleaned.casefold()
+            if not cleaned or key == word or key in seen:
+                continue
+            seen.add(key)
+            translations.append(cleaned)
+            if len(translations) == 3:
+                break
+        if translations:
+            TRANSLATION_CACHE[word] = translations
+        return translations
 
     def do_POST(self) -> None:  # noqa: N802
         if not self.mutation_origin_allowed():

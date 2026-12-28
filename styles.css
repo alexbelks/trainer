@@ -167,6 +167,13 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .card-links-editor { display: grid; gap: 9px; padding-top: 6px; }
 .card-links-editor legend { margin-bottom: 0; }
 .card-links-editor .settings-note { margin: 0; font-weight: 400; }
+.missing-dependency-button {
+  display: inline-flex; align-items: center; min-height: 30px; margin: 3px 3px 3px 0; padding: 4px 9px;
+  border: 1px solid #d2c4ef; border-radius: 999px; background: #f0eaff; color: #51377f;
+  font: inherit; font-size: .86rem; font-weight: 700; cursor: pointer;
+}
+.missing-dependency-button:hover, .missing-dependency-button:focus-visible { border-color: #6750a4; background: #e6dcff; }
+.missing-dependency-button:disabled { cursor: wait; opacity: .7; }
 .card-link-selected, .card-link-results, .relation-links { display: flex; flex-wrap: wrap; gap: 7px; }
 .card-link-selected { min-height: 36px; align-items: center; }
 .card-link-results:empty { display: none; }
