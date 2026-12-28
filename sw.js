@@ -1,11 +1,11 @@
-const CACHE = "math-trainer-v32";
+const CACHE = "math-trainer-v33";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=32",
-  "./srs.js?v=32",
-  "./app.js?v=32",
-  "./sync.js?v=32",
+  "./styles.css?v=33",
+  "./srs.js?v=33",
+  "./app.js?v=33",
+  "./sync.js?v=33",
   "./words.json",
   "./word-frequency-index.json",
   "./irregular-verbs.json",

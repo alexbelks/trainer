@@ -241,6 +241,9 @@ let editingAutoChildIds = [];
 let editingMissingDependencies = [];
 let pendingCardInsertPosition = null;
 let dependencyUpdateTimer = null;
+let inlineCardFormHome = null;
+let inlineCardEditId = null;
+let inlineCardInsertPosition = null;
 let graphBrowseId = null;
 let graphHistory = [];
 let lastAnalyzedCardWord = "";
@@ -1060,7 +1063,24 @@ function setCardFormMessage(message = "", error = false) {
   els.cardFormMessage.className = `account-message${error ? " error" : ""}`;
 }
 
+function ensureCardFormHome() {
+  if (inlineCardFormHome || !els.cardForm?.parentNode) return;
+  inlineCardFormHome = document.createComment("card-form-home");
+  els.cardForm.parentNode.insertBefore(inlineCardFormHome, els.cardForm);
+}
+
+function restoreCardFormLocation() {
+  ensureCardFormHome();
+  if (inlineCardFormHome?.parentNode) {
+    inlineCardFormHome.parentNode.insertBefore(els.cardForm, inlineCardFormHome.nextSibling);
+  }
+  els.cardForm.classList.remove("card-form-inline");
+}
+
 function resetCardForm() {
+  restoreCardFormLocation();
+  inlineCardEditId = null;
+  inlineCardInsertPosition = null;
   els.cardForm.reset();
   pendingCardInsertPosition = null;
   els.cardEditId.value = "";
@@ -1465,8 +1485,10 @@ function beginCardEdit(cardId) {
   els.cardManager.open = true;
   lastAnalyzedCardWord = normalizeWordAnswer(els.cardWord.value);
   updateCardWordAnalysis();
+  inlineCardEditId = card.id;
+  inlineCardInsertPosition = null;
+  renderCardList();
   els.cardWord.focus();
-  els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
 
 function coursePreviewEntries() {
@@ -1570,8 +1592,13 @@ function createCardListItem(entry) {
     actions.append(remove);
   }
 
-  item.append(text);
-  if (canEditSharedDeck) item.append(actions);
+  const isInlineEdit = inlineCardEditId === card.id;
+  if (!isInlineEdit) item.append(text);
+  if (canEditSharedDeck && !isInlineEdit) item.append(actions);
+  if (isInlineEdit) {
+    els.cardForm.classList.add("card-form-inline");
+    item.append(els.cardForm);
+  }
   return item;
 }
 
@@ -1582,7 +1609,9 @@ function beginCardInsert(coursePosition) {
   els.cardCoursePosition.value = String(coursePosition);
   els.cardManager.open = true;
   setCardFormMessage(`Новая карточка будет вставлена сюда — позиция курса ${coursePosition}.`);
-  els.cardForm.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  inlineCardInsertPosition = coursePosition;
+  inlineCardEditId = null;
+  renderCardList();
   els.cardWord.focus();
 }
 
@@ -1619,11 +1648,16 @@ function createCardInsertControl(coursePosition) {
   button.setAttribute("aria-label", `Добавить карточку на позицию ${coursePosition}`);
   button.addEventListener("click", () => beginCardInsert(coursePosition));
   row.append(button);
+  if (inlineCardInsertPosition === coursePosition) {
+    els.cardForm.classList.add("card-form-inline");
+    row.append(els.cardForm);
+  }
   return row;
 }
 
 function renderCardList() {
   if (!els.cardList) return;
+  restoreCardFormLocation();
   const query = normalizeWordAnswer(els.cardSearch.value);
   const sequence = coursePreviewEntries();
   const entries = sequence.filter(({ card }) => {
