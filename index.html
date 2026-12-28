@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=26" />
+    <link rel="stylesheet" href="./styles.css?v=28" />
     <title>Считай!</title>
   </head>
   <body>
@@ -162,18 +162,19 @@
                 </label>
                 <p class="settings-note">Оставьте пустым для порядка по частотности. Позиция влияет только на первое появление; повторения рассчитываются отдельно.</p>
                 <fieldset class="card-links-editor">
-                  <legend>Подкарточки</legend>
-                  <p class="settings-note">Слова из фразы находятся автоматически. Неизвестные зависимости можно добавить вручную.</p>
+                  <legend>Связанные карточки</legend>
+                  <p class="settings-note">Слова из английского текста находятся автоматически. Другие карточки можно связать вручную.</p>
                   <div id="card-link-selected" class="card-link-selected"></div>
                   <p id="card-dependency-status" class="settings-note" aria-live="polite"></p>
-                  <label for="card-link-search">Найти подкарточку</label>
+                  <label for="card-link-search">Найти связанную карточку</label>
                   <input id="card-link-search" type="search" placeholder="Начните вводить слово или перевод" autocomplete="off" />
                   <div id="card-link-results" class="card-link-results"></div>
                 </fieldset>
                 <label class="toggle-row card-dependency-toggle">
                   <input id="card-wait-dependencies" type="checkbox" checked />
-                  Показывать карточку только после первого прохождения всех зависимостей
+                  После этой карточки сразу показать новые связанные карточки
                 </label>
+                <p class="settings-note">Уже изученные связанные карточки не будут показаны досрочно — они останутся на своём интервале повторения.</p>
                 <div class="card-form-actions">
                   <button id="card-save" class="small-button" type="submit">Добавить</button>
                   <button id="card-form-cancel" class="small-button secondary" type="button" hidden>Отмена</button>
@@ -334,7 +335,7 @@
         <div id="word-answer-panel" class="word-answer-panel" hidden>
           <div id="word-answer" class="word-answer" aria-live="polite"></div>
           <section id="word-relations" class="word-relations" hidden>
-            <p>Подкарточки</p>
+            <p>Связанные карточки</p>
             <div id="word-relation-links" class="relation-links"></div>
           </section>
           <section id="word-graph-browser" class="word-graph-browser" hidden>
@@ -366,8 +367,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=26" defer></script>
-    <script src="./app.js?v=26" defer></script>
-    <script src="./sync.js?v=26" defer></script>
+    <script src="./srs.js?v=28" defer></script>
+    <script src="./app.js?v=28" defer></script>
+    <script src="./sync.js?v=28" defer></script>
   </body>
 </html>
