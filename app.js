@@ -51,6 +51,10 @@ const els = {
   cardPagePrev: document.querySelector("#card-page-prev"),
   cardPageNext: document.querySelector("#card-page-next"),
   cardPageStatus: document.querySelector("#card-page-status"),
+  petSuggestionsPanel: document.querySelector("#pet-suggestions-panel"),
+  petSuggestionsRefresh: document.querySelector("#pet-suggestions-refresh"),
+  petSuggestionsStatus: document.querySelector("#pet-suggestions-status"),
+  petSuggestionsList: document.querySelector("#pet-suggestions-list"),
   wordInputForm: document.querySelector("#word-input-form"),
   wordInputLabel: document.querySelector("#word-input-label"),
   wordInput: document.querySelector("#word-input"),
@@ -2314,6 +2318,72 @@ function replaceSharedDeck(sharedDeck) {
   return true;
 }
 
+async function reviewPetSuggestion(id, decision) {
+  const response = await fetch(`/api/pet/suggestions/${encodeURIComponent(id)}/review`, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision }),
+  });
+  if (!response.ok) {
+    const value = await response.json().catch(() => ({}));
+    throw new Error(value.error || `HTTP ${response.status}`);
+  }
+  await loadPetSuggestions();
+}
+
+async function loadPetSuggestions() {
+  if (!els.petSuggestionsPanel || !canEditSharedDeck) return;
+  els.petSuggestionsPanel.hidden = false;
+  els.petSuggestionsStatus.textContent = "Загружаем предложения…";
+  try {
+    const response = await fetch("/api/pet/suggestions?status=pending", { credentials: "same-origin" });
+    const value = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
+    const suggestions = Array.isArray(value.suggestions) ? value.suggestions : [];
+    els.petSuggestionsList.replaceChildren();
+    els.petSuggestionsStatus.textContent = suggestions.length
+      ? `Новых предложений: ${suggestions.length}. Они пока не изменяют словарь.`
+      : "Новых предложений нет.";
+    suggestions.forEach((suggestion) => {
+      const item = document.createElement("article");
+      item.className = "pet-suggestion-item";
+      const title = document.createElement("strong");
+      title.textContent = suggestion.word;
+      const translations = document.createElement("p");
+      translations.textContent = (suggestion.translations || []).join(" · ");
+      const reason = document.createElement("p");
+      reason.className = "settings-note";
+      reason.textContent = suggestion.reason ? `Причина: ${suggestion.reason}` : "Причина не указана.";
+      const actions = document.createElement("div");
+      actions.className = "card-list-actions";
+      const approve = document.createElement("button");
+      approve.type = "button";
+      approve.className = "small-button";
+      approve.textContent = "Принять предложение";
+      approve.addEventListener("click", async () => {
+        approve.disabled = true;
+        try { await reviewPetSuggestion(suggestion.id, "approve"); }
+        catch (error) { approve.disabled = false; els.petSuggestionsStatus.textContent = error.message; }
+      });
+      const reject = document.createElement("button");
+      reject.type = "button";
+      reject.className = "small-button danger";
+      reject.textContent = "Отклонить";
+      reject.addEventListener("click", async () => {
+        reject.disabled = true;
+        try { await reviewPetSuggestion(suggestion.id, "reject"); }
+        catch (error) { reject.disabled = false; els.petSuggestionsStatus.textContent = error.message; }
+      });
+      actions.append(approve, reject);
+      item.append(title, translations, reason, actions);
+      els.petSuggestionsList.append(item);
+    });
+  } catch (error) {
+    els.petSuggestionsStatus.textContent = `Не удалось загрузить предложения: ${error.message}`;
+  }
+}
+
 function setDeckEditPermission(allowed) {
   canEditSharedDeck = allowed === true;
   localStorage.setItem("trainer-can-edit-deck", canEditSharedDeck ? "1" : "0");
@@ -2321,6 +2391,8 @@ function setDeckEditPermission(allowed) {
   els.deckReadonlyNote.hidden = canEditSharedDeck;
   els.wordEdit.hidden = !canEditSharedDeck || !currentWord;
   if (!canEditSharedDeck) els.wordEditor.hidden = true;
+  if (canEditSharedDeck) loadPetSuggestions();
+  else if (els.petSuggestionsPanel) els.petSuggestionsPanel.hidden = true;
   renderCardList();
 }
 
@@ -2671,8 +2743,12 @@ els.cardSearch.addEventListener("input", () => {
 });
 
 els.cardManager.addEventListener("toggle", () => {
-  if (els.cardManager.open) renderCardList();
+  if (els.cardManager.open) {
+    renderCardList();
+    loadPetSuggestions();
+  }
 });
+els.petSuggestionsRefresh?.addEventListener("click", loadPetSuggestions);
 
 els.cardPagePrev.addEventListener("click", () => {
   cardListPage -= 1;

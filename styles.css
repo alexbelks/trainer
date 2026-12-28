@@ -228,6 +228,12 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .card-pagination { justify-content: center; }
 .card-pagination span { min-width: 70px; color: #6b6672; text-align: center; }
 .card-pagination button:disabled { opacity: .45; cursor: default; }
+.pet-suggestions-panel { display: grid; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid #ded5f5; }
+.pet-suggestions-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pet-suggestions-heading h3 { margin: 0; font-size: 1rem; }
+.pet-suggestions-list { display: grid; gap: 8px; }
+.pet-suggestion-item { display: grid; gap: 4px; padding: 11px; border: 1px solid #d6ccef; border-radius: 12px; background: #fffdf5; }
+.pet-suggestion-item p { margin: 0; color: #4e4955; overflow-wrap: anywhere; }
 
 .srs-settings {
   display: grid;

@@ -95,6 +95,15 @@ def initialize_database() -> None:
                 payload TEXT NOT NULL DEFAULT '{}',
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS pet_suggestions (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at INTEGER NOT NULL,
+                reviewed_at INTEGER,
+                review_note TEXT
+            );
+            CREATE INDEX IF NOT EXISTS pet_suggestions_status_idx ON pet_suggestions(status, created_at);
             """
         )
         connection.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
@@ -243,6 +252,38 @@ class TrainerHandler(BaseHTTPRequestHandler):
         )
         return False
 
+    def require_deck_admin(self) -> sqlite3.Row | None:
+        user = self.require_user()
+        if not user:
+            return None
+        if not can_edit_deck(user):
+            self.json_response(HTTPStatus.FORBIDDEN, {"error": "Только администратор может просматривать предложения"})
+            return None
+        return user
+
+    @staticmethod
+    def suggestion_value(value: object) -> dict | None:
+        if not isinstance(value, dict):
+            return None
+        word = str(value.get("word", "")).strip()
+        translations = value.get("translations", value.get("suggestedTranslations", []))
+        if isinstance(translations, str):
+            translations = [translations]
+        if not word or not isinstance(translations, list):
+            return None
+        clean_translations = list(dict.fromkeys(
+            str(item).strip() for item in translations if str(item).strip()
+        ))[:10]
+        if not clean_translations or len(word) > 500:
+            return None
+        return {
+            "word": word,
+            "translations": clean_translations,
+            "cardId": str(value.get("cardId", "")).strip() or None,
+            "reason": str(value.get("reason", "")).strip()[:2000],
+            "source": str(value.get("source", "pet")).strip()[:100],
+        }
+
     def do_GET(self) -> None:  # noqa: N802
         parsed_path = urlparse(self.path)
         path = parsed_path.path
@@ -271,6 +312,25 @@ class TrainerHandler(BaseHTTPRequestHandler):
                                 "application/json": {"schema": {"type": "object"}},
                             }},
                             "responses": {"200": {"description": "Payload received"}},
+                        },
+                    },
+                    "/api/pet/suggestions": {
+                        "post": {
+                            "operationId": "createPetSuggestion",
+                            "summary": "Create a dictionary change suggestion for review",
+                            "requestBody": {"required": True, "content": {
+                                "application/json": {"schema": {
+                                    "type": "object",
+                                    "required": ["word", "translations"],
+                                    "properties": {
+                                        "word": {"type": "string"},
+                                        "translations": {"type": "array", "items": {"type": "string"}},
+                                        "cardId": {"type": "string"},
+                                        "reason": {"type": "string"},
+                                    },
+                                }},
+                            }},
+                            "responses": {"201": {"description": "Suggestion queued for review"}},
                         },
                     },
                 },
@@ -320,6 +380,38 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 self.json_response(HTTPStatus.NOT_FOUND, {"error": "Перевод для этого слова не найден"})
                 return
             self.json_response(HTTPStatus.OK, {"word": word, "translations": translations})
+            return
+        if path == "/api/pet/suggestions":
+            user = self.require_deck_admin()
+            if not user:
+                return
+            requested_status = (parse_qs(parsed_path.query).get("status") or ["pending"])[0]
+            allowed_statuses = {"pending", "approved", "rejected", "all"}
+            if requested_status not in allowed_statuses:
+                self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Недопустимый статус предложения"})
+                return
+            with db() as connection:
+                if requested_status == "all":
+                    rows = connection.execute(
+                        "SELECT id, payload, status, created_at, reviewed_at, review_note FROM pet_suggestions ORDER BY created_at DESC LIMIT 100"
+                    ).fetchall()
+                else:
+                    rows = connection.execute(
+                        "SELECT id, payload, status, created_at, reviewed_at, review_note FROM pet_suggestions WHERE status = ? ORDER BY created_at DESC LIMIT 100",
+                        (requested_status,),
+                    ).fetchall()
+            suggestions = []
+            for row in rows:
+                item = json.loads(row["payload"])
+                item.update({
+                    "id": row["id"],
+                    "status": row["status"],
+                    "createdAt": row["created_at"],
+                    "reviewedAt": row["reviewed_at"],
+                    "reviewNote": row["review_note"] or "",
+                })
+                suggestions.append(item)
+            self.json_response(HTTPStatus.OK, {"suggestions": suggestions})
             return
         if path == "/api/sync":
             user = self.require_user()
@@ -418,6 +510,33 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "mutated": False,
             })
             return
+        if path == "/api/pet/suggestions":
+            if not self.require_pet_api():
+                return
+            value = self.read_json()
+            if value is None:
+                return
+            suggestion = self.suggestion_value(value)
+            if suggestion is None:
+                self.json_response(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Ожидаются word и непустой массив translations"},
+                )
+                return
+            suggestion_id = f"suggestion-{secrets.token_urlsafe(16)}"
+            now = int(time.time() * 1000)
+            with db() as connection:
+                connection.execute(
+                    "INSERT INTO pet_suggestions(id, payload, status, created_at) VALUES (?, ?, 'pending', ?)",
+                    (suggestion_id, json.dumps(suggestion, ensure_ascii=False, separators=(",", ":")), now),
+                )
+            self.json_response(HTTPStatus.CREATED, {
+                "ok": True,
+                "id": suggestion_id,
+                "status": "pending",
+                "message": "Предложение сохранено и ожидает проверки",
+            })
+            return
         if path in {"/api/register", "/api/login"}:
             self.handle_auth(path)
             return
@@ -435,6 +554,37 @@ class TrainerHandler(BaseHTTPRequestHandler):
             )
             return
         self.json_response(HTTPStatus.NOT_FOUND, {"error": "Не найдено"})
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        if not self.mutation_origin_allowed():
+            self.json_response(HTTPStatus.FORBIDDEN, {"error": "Недопустимый источник запроса"})
+            return
+        path = urlparse(self.path).path
+        match = re.fullmatch(r"/api/pet/suggestions/([^/]+)/review", path)
+        if not match:
+            self.json_response(HTTPStatus.NOT_FOUND, {"error": "Не найдено"})
+            return
+        if not self.require_deck_admin():
+            return
+        value = self.read_json()
+        if value is None:
+            return
+        decision = str(value.get("decision", "")).strip().casefold()
+        if decision not in {"approve", "reject"}:
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "decision должен быть approve или reject"})
+            return
+        status = "approved" if decision == "approve" else "rejected"
+        note = str(value.get("note", "")).strip()[:2000]
+        now = int(time.time() * 1000)
+        with db() as connection:
+            cursor = connection.execute(
+                "UPDATE pet_suggestions SET status = ?, reviewed_at = ?, review_note = ? WHERE id = ? AND status = 'pending'",
+                (status, now, note, match.group(1)),
+            )
+            if cursor.rowcount == 0:
+                self.json_response(HTTPStatus.NOT_FOUND, {"error": "Предложение не найдено или уже проверено"})
+                return
+        self.json_response(HTTPStatus.OK, {"ok": True, "id": match.group(1), "status": status})
 
     def do_PUT(self) -> None:  # noqa: N802
         if not self.mutation_origin_allowed():

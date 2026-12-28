@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=33" />
+    <link rel="stylesheet" href="./styles.css?v=34" />
     <title>Считай!</title>
   </head>
   <body>
@@ -196,6 +196,14 @@
                 <span id="card-page-status"></span>
                 <button id="card-page-next" class="small-button secondary" type="button">Дальше</button>
               </div>
+              <section id="pet-suggestions-panel" class="pet-suggestions-panel" hidden>
+                <div class="pet-suggestions-heading">
+                  <h3>Предложения питомца</h3>
+                  <button id="pet-suggestions-refresh" class="small-button secondary" type="button">Обновить</button>
+                </div>
+                <p id="pet-suggestions-status" class="settings-note"></p>
+                <div id="pet-suggestions-list" class="pet-suggestions-list"></div>
+              </section>
             </div>
           </details>
         </div>
@@ -370,8 +378,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=33" defer></script>
-    <script src="./app.js?v=33" defer></script>
-    <script src="./sync.js?v=33" defer></script>
+    <script src="./srs.js?v=34" defer></script>
+    <script src="./app.js?v=34" defer></script>
+    <script src="./sync.js?v=34" defer></script>
   </body>
 </html>
