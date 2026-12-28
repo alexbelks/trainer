@@ -52,6 +52,7 @@ TRANSLATION_URL = os.environ.get(
 ).strip()
 TRANSLATION_CACHE: dict[str, list[str]] = {}
 TRANSLATION_WORD_RE = re.compile(r"^[a-z]+(?:'[a-z]+)?$")
+BUILTIN_WORDS: list[dict] | None = None
 
 
 def can_edit_deck(user: sqlite3.Row) -> bool:
@@ -62,6 +63,18 @@ def split_sync_payload(payload: dict) -> tuple[dict, dict]:
     personal = {key: value for key, value in payload.items() if key not in SHARED_DECK_KEYS}
     shared = {key: payload.get(key, {}) for key in SHARED_DECK_KEYS}
     return personal, shared
+
+
+def builtin_word_cards() -> list[dict]:
+    global BUILTIN_WORDS
+    if BUILTIN_WORDS is None:
+        try:
+            value = json.loads((ROOT / "words.json").read_text(encoding="utf-8"))
+            words = value.get("words", []) if isinstance(value, dict) else []
+            BUILTIN_WORDS = [word for word in words if isinstance(word, dict)]
+        except (OSError, ValueError):
+            BUILTIN_WORDS = []
+    return BUILTIN_WORDS
 
 
 def db() -> sqlite3.Connection:
@@ -344,7 +357,9 @@ class TrainerHandler(BaseHTTPRequestHandler):
             cleaned = {key: changes[key] for key in CARD_PATCH_FIELDS if key in changes}
             cleaned["id"] = target_id
             cleaned["updatedAt"] = int(time.time() * 1000)
-            if cleaned.get("custom") is True or target_id in payload["customWords"] or not target_id in payload["wordOverrides"]:
+            builtin_ids = {str(card.get("id", "")) for card in builtin_word_cards()}
+            is_builtin = target_id in builtin_ids
+            if cleaned.get("custom") is True or target_id in payload["customWords"] or (target_id not in payload["wordOverrides"] and not is_builtin):
                 payload["customWords"][target_id] = {
                     **payload["customWords"].get(target_id, {}), **cleaned, "custom": True,
                 }
@@ -409,6 +424,17 @@ class TrainerHandler(BaseHTTPRequestHandler):
                             "responses": {"200": {"description": "Payload received"}},
                         },
                     },
+                    "/api/pet/cards": {
+                        "get": {
+                            "operationId": "findPetCards",
+                            "summary": "Find existing cards by id or English word",
+                            "parameters": [
+                                {"name": "id", "in": "query", "schema": {"type": "string"}},
+                                {"name": "word", "in": "query", "schema": {"type": "string"}},
+                            ],
+                            "responses": {"200": {"description": "Matching cards with effective settings and links"}},
+                        },
+                    },
                     "/api/pet/suggestions": {
                         "post": {
                             "operationId": "createPetSuggestion",
@@ -418,9 +444,21 @@ class TrainerHandler(BaseHTTPRequestHandler):
                                     "type": "object",
                                     "required": ["card"],
                                     "properties": {
-                                        "card": {"type": "object", "description": "Полная карточка Trainer: word, translations и настройки карточки"},
-                                        "relatedCards": {"type": "array", "description": "Полные изменения связанных карточек и их links", "items": {"type": "object"}},
-                                        "links": {"type": "object", "description": "Связи главной карточки: childIds и automaticChildIds"},
+                                        "card": {"type": "object", "required": ["word", "translations"], "properties": {
+                                            "id": {"type": "string"}, "word": {"type": "string"},
+                                            "translations": {"type": "array", "items": {"type": "string"}},
+                                            "d": {"type": "number"}, "frequencyRank": {"type": ["number", "null"]},
+                                            "lemmaConfirmed": {"type": "boolean"}, "followWithDependencies": {"type": "boolean"},
+                                            "waitForDependencies": {"type": "boolean"}, "directionOverride": {"type": ["string", "null"]},
+                                            "answerModeOverride": {"type": ["string", "null"]}, "coursePosition": {"type": ["integer", "null"]},
+                                            "markdown": {"type": "boolean"}, "unresolvedDependencies": {"type": "array", "items": {"type": "string"}},
+                                            "deleted": {"type": "boolean"}, "custom": {"type": "boolean"}
+                                        }},
+                                        "relatedCards": {"type": "array", "items": {"type": "object", "required": ["id", "changes"], "properties": {
+                                            "id": {"type": "string"}, "changes": {"type": "object"},
+                                            "links": {"type": "object", "properties": {"childIds": {"type": "array", "items": {"type": "string"}}, "automaticChildIds": {"type": "array", "items": {"type": "string"}}}}
+                                        }}},
+                                        "links": {"type": "object", "properties": {"childIds": {"type": "array", "items": {"type": "string"}}, "automaticChildIds": {"type": "array", "items": {"type": "string"}}}},
                                         "reason": {"type": "string"},
                                     },
                                 }},
@@ -475,6 +513,45 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 self.json_response(HTTPStatus.NOT_FOUND, {"error": "Перевод для этого слова не найден"})
                 return
             self.json_response(HTTPStatus.OK, {"word": word, "translations": translations})
+            return
+        if path == "/api/pet/cards":
+            if not self.require_pet_api():
+                return
+            query = parse_qs(parsed_path.query)
+            requested_id = (query.get("id") or [""])[0].strip()
+            requested_word = (query.get("word") or [""])[0].strip().casefold()
+            if not requested_id and not requested_word:
+                self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Укажите id или word"})
+                return
+            with db() as connection:
+                shared_row = connection.execute(
+                    "SELECT payload FROM shared_documents WHERE name = 'word-deck'"
+                ).fetchone()
+            shared = json.loads(shared_row["payload"]) if shared_row else {}
+            overrides = shared.get("wordOverrides", {}) if isinstance(shared.get("wordOverrides"), dict) else {}
+            custom = shared.get("customWords", {}) if isinstance(shared.get("customWords"), dict) else {}
+            links = shared.get("wordLinks", {}) if isinstance(shared.get("wordLinks"), dict) else {}
+            cards = []
+            for base in builtin_word_cards():
+                card_id = str(base.get("id", ""))
+                effective = {**base, **(overrides.get(card_id) or {})}
+                if requested_id and card_id != requested_id:
+                    continue
+                if requested_word and str(effective.get("word", "")).casefold() != requested_word:
+                    continue
+                effective["links"] = links.get(card_id, {})
+                effective["source"] = "builtin"
+                cards.append(effective)
+            for card_id, base in custom.items():
+                if not isinstance(base, dict):
+                    continue
+                effective = {**base, "id": card_id, "links": links.get(card_id, {}), "source": "custom"}
+                if requested_id and card_id != requested_id:
+                    continue
+                if requested_word and str(effective.get("word", "")).casefold() != requested_word:
+                    continue
+                cards.append(effective)
+            self.json_response(HTTPStatus.OK, {"cards": cards[:20]})
             return
         if path == "/api/pet/suggestions":
             user = self.require_deck_admin()
