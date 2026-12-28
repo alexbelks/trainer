@@ -10,7 +10,7 @@
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=21" />
+    <link rel="stylesheet" href="./styles.css?v=24" />
     <title>Считай!</title>
   </head>
   <body>
@@ -110,8 +110,9 @@
           <p class="settings-note">Новые слова идут от самых употребительных к более редким.</p>
 
           <details id="card-manager" class="card-manager">
-            <summary>Мои карточки и словарь</summary>
+            <summary>Общая колода и словарь</summary>
             <div class="card-manager-body">
+              <p id="deck-readonly-note" class="settings-note" hidden>Колода общая. Просматривать её могут все пользователи, а изменять — только alexbelks.</p>
               <form id="card-form" class="card-form">
                 <h3 id="card-form-title">Добавить карточку</h3>
                 <input id="card-edit-id" type="hidden" />
@@ -119,6 +120,7 @@
                   Английская сторона
                   <input id="card-word" type="text" autocomplete="off" required />
                 </label>
+                <p class="settings-note">Можно написать <code>-&gt;</code> — при сохранении получится →.</p>
                 <p id="card-word-analysis" class="settings-note" aria-live="polite"></p>
                 <label id="card-confirm-lemma-row" class="toggle-row card-lemma-confirm" hidden>
                   <input id="card-confirm-lemma" type="checkbox" />
@@ -271,6 +273,7 @@
         <form id="word-editor" class="word-editor" hidden>
           <label for="word-edit-word">Английская сторона</label>
           <input id="word-edit-word" type="text" autocomplete="off" required />
+          <p class="settings-note">Можно написать <code>-&gt;</code> — при сохранении получится →.</p>
           <label for="word-translations">Переводы — по одному в строке</label>
           <textarea id="word-translations" rows="4" required></textarea>
           <label class="select-setting">
@@ -298,7 +301,7 @@
           </div>
         </form>
         <form id="word-input-form" class="word-input-form" hidden>
-          <label class="answer-label" for="word-input">Напиши перевод</label>
+          <label id="word-input-label" class="answer-label" for="word-input">Напиши перевод</label>
           <input
             id="word-input"
             type="text"
@@ -346,8 +349,8 @@
 
       <button id="reset-stats" class="text-button" type="button">Сбросить статистику и обучение</button>
     </main>
-    <script src="./srs.js?v=21" defer></script>
-    <script src="./app.js?v=21" defer></script>
-    <script src="./sync.js?v=21" defer></script>
+    <script src="./srs.js?v=24" defer></script>
+    <script src="./app.js?v=24" defer></script>
+    <script src="./sync.js?v=24" defer></script>
   </body>
 </html>

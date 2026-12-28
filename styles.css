@@ -145,6 +145,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .card-manager summary { color: #544081; font-weight: 750; cursor: pointer; }
 .card-manager-body { display: grid; gap: 20px; margin-top: 16px; }
 .card-form { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #f7f4ff; }
+.card-form[hidden] { display: none; }
 .card-form h3 { margin: 0 0 2px; font-size: 1.05rem; }
 .card-form label, .card-list-tools { display: grid; gap: 6px; font-weight: 700; }
 .card-form input, .card-form textarea, .card-list-tools input {

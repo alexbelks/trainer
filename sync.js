@@ -22,6 +22,8 @@
   let authenticated = false;
   let username = "";
   let revision = 0;
+  let deckRevision = 0;
+  let canEditDeck = localStorage.getItem("trainer-can-edit-deck") === "1";
   let syncing = false;
   let pending = false;
   let dirty = true;
@@ -41,6 +43,9 @@
     els.signedOut.hidden = authenticated;
     els.signedIn.hidden = !authenticated;
     els.accountName.textContent = username;
+    window.dispatchEvent(new CustomEvent("trainer-deck-permission", {
+      detail: { canEditDeck: canEditDeck && (authenticated || !navigator.onLine) },
+    }));
     if (!authenticated) setStatus(navigator.onLine ? "offline" : "error", navigator.onLine ? "Только на устройстве" : "Нет сети");
   }
 
@@ -73,6 +78,12 @@
     return `Сохранено ${new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" }).format(new Date())}`;
   }
 
+  function applySharedDeck(sharedDeck, mayEdit = canEditDeck) {
+    if (!sharedDeck || typeof sharedDeck !== "object") return;
+    if (mayEdit) window.TrainerData.mergePayload(sharedDeck);
+    else window.TrainerData.replaceSharedDeck(sharedDeck);
+  }
+
   async function pushWithConflictResolution(initialRevision) {
     let expectedRevision = initialRevision;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -81,15 +92,22 @@
           method: "PUT",
           body: JSON.stringify({
             revision: expectedRevision,
+            deckRevision,
             payload: window.TrainerData.exportPayload(),
           }),
         });
         revision = result.revision;
+        deckRevision = Number(result.deckRevision) || deckRevision;
+        canEditDeck = result.canEditDeck === true;
+        renderAccount();
         return;
       } catch (error) {
         if (error.status !== 409 || !error.data) throw error;
         window.TrainerData.mergePayload(error.data.payload || {});
+        applySharedDeck(error.data.sharedDeck, error.data.canEditDeck === true);
         expectedRevision = error.data.revision;
+        deckRevision = Number(error.data.deckRevision) || 0;
+        canEditDeck = error.data.canEditDeck === true;
       }
     }
     throw new Error("Не удалось объединить одновременные изменения");
@@ -110,7 +128,11 @@
     try {
       const remote = await api("/api/sync");
       revision = remote.revision;
+      deckRevision = Number(remote.deckRevision) || 0;
+      canEditDeck = remote.canEditDeck === true;
       window.TrainerData.mergePayload(remote.payload || {});
+      applySharedDeck(remote.sharedDeck);
+      renderAccount();
       if (shouldPush) await pushWithConflictResolution(revision);
       setStatus("synced", syncedLabel());
       setMessage("Все изменения сохранены на сервере.");
@@ -119,6 +141,7 @@
       if (error.status === 401) {
         authenticated = false;
         username = "";
+        canEditDeck = false;
         renderAccount();
         setMessage("Сессия закончилась. Войдите снова.", true);
       } else {
@@ -151,12 +174,14 @@
       const account = await api("/api/account");
       authenticated = true;
       username = account.username;
+      canEditDeck = account.canEditDeck === true;
       dirty = true;
       renderAccount();
       await synchronize();
     } catch (error) {
       authenticated = false;
       username = "";
+      canEditDeck = false;
       renderAccount();
       if (error.status !== 401) {
         setStatus("error", "Сервер недоступен");
@@ -180,8 +205,10 @@
       });
       authenticated = true;
       username = account.username;
+      canEditDeck = account.canEditDeck === true;
       els.password.value = "";
       revision = 0;
+      deckRevision = 0;
       dirty = true;
       renderAccount();
       await synchronize();
@@ -206,6 +233,8 @@
     authenticated = false;
     username = "";
     revision = 0;
+    deckRevision = 0;
+    canEditDeck = false;
     dirty = true;
     renderAccount();
     setMessage("Вы вышли. Данные на устройстве сохранены.");

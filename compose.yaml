@@ -8,6 +8,7 @@ services:
       TRAINER_DATABASE: /data/trainer.db
       TRAINER_COOKIE_SECURE: 1
       TRAINER_ALLOW_REGISTRATION: 1
+      TRAINER_DECK_ADMIN: alexbelks
     volumes:
       - trainer_data:/data
     ports:

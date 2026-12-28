@@ -20,6 +20,7 @@ const els = {
   wordEditorReset: document.querySelector("#word-editor-reset"),
   wordEditorCancel: document.querySelector("#word-editor-cancel"),
   cardManager: document.querySelector("#card-manager"),
+  deckReadonlyNote: document.querySelector("#deck-readonly-note"),
   cardForm: document.querySelector("#card-form"),
   cardFormTitle: document.querySelector("#card-form-title"),
   cardEditId: document.querySelector("#card-edit-id"),
@@ -46,6 +47,7 @@ const els = {
   cardPageNext: document.querySelector("#card-page-next"),
   cardPageStatus: document.querySelector("#card-page-status"),
   wordInputForm: document.querySelector("#word-input-form"),
+  wordInputLabel: document.querySelector("#word-input-label"),
   wordInput: document.querySelector("#word-input"),
   wordDontKnow: document.querySelector("#word-dont-know"),
   wordReveal: document.querySelector("#word-reveal"),
@@ -197,6 +199,7 @@ let preferencesUpdatedAt = Number(localStorage.getItem(PREFERENCES_META_STORAGE_
 let wordOverrides = loadStored(WORD_OVERRIDES_STORAGE_KEY, {});
 let customWords = loadStored(CUSTOM_WORDS_STORAGE_KEY, {});
 let wordLinks = loadStored(WORD_LINKS_STORAGE_KEY, {});
+let canEditSharedDeck = localStorage.getItem("trainer-can-edit-deck") === "1";
 let builtInWordLinks = {};
 let mathPreferences = loadStored(MATH_SETTINGS_STORAGE_KEY, {
   min: 1,
@@ -259,7 +262,12 @@ function normalizeWordAnswer(value) {
     .toLocaleLowerCase()
     .replace(/ё/g, "е")
     .replace(/[’`]/g, "'")
+    .replace(/\s*(?:->|→)\s*/g, " → ")
     .replace(/\s+/g, " ");
+}
+
+function formatCardArrows(value) {
+  return String(value).trim().replace(/\s*->\s*/g, " → ").replace(/\s+/g, " ");
 }
 
 function editDistance(left, right) {
@@ -749,8 +757,21 @@ function pickWordCard() {
 
 function shouldTypeWordAnswer() {
   const answerMode = effectiveCardAnswerMode(currentWord);
-  if (answerMode === "cards" || currentWord?.irregularForms) return false;
+  if (answerMode === "cards") return false;
   return answerMode === "always-input" || currentWordDirection === "russian-first";
+}
+
+function normalizeTypedWordAnswer(value) {
+  if (currentWord?.irregularForms && currentWordDirection === "russian-first") {
+    return (normalizeWordAnswer(value).match(/[a-z]+(?:'[a-z]+)?/g) || []).join(" ");
+  }
+  return normalizeWordAnswer(value);
+}
+
+function updateWordInputLabel() {
+  els.wordInputLabel.textContent = currentWord?.irregularForms && currentWordDirection === "russian-first"
+    ? "Напиши формы глагола по порядку"
+    : (currentWordDirection === "russian-first" ? "Напиши английское слово" : "Напиши перевод");
 }
 
 function expectedWordAnswers() {
@@ -758,7 +779,7 @@ function expectedWordAnswers() {
   const answers = currentWordDirection === "russian-first"
     ? [effectiveWord(currentWord)]
     : effectiveTranslations(currentWord);
-  return [...new Set(answers.map(normalizeWordAnswer).filter(Boolean))];
+  return [...new Set(answers.map(normalizeTypedWordAnswer).filter(Boolean))];
 }
 
 function wordTimingKey(answerLength) {
@@ -1073,6 +1094,7 @@ function resolveWaitingCustomCards() {
 }
 
 function beginCardEdit(cardId) {
+  if (!canEditSharedDeck) return;
   const card = findWordCard(cardId);
   if (!card) return;
   els.cardEditId.value = card.id;
@@ -1123,13 +1145,15 @@ function createCardListItem(card) {
 
   const actions = document.createElement("div");
   actions.className = "card-list-actions";
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.className = "small-button secondary";
-  edit.textContent = "Изменить";
-  edit.addEventListener("click", () => beginCardEdit(card.id));
-  actions.append(edit);
-  if (card.custom) {
+  if (canEditSharedDeck) {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "small-button secondary";
+    edit.textContent = "Изменить";
+    edit.addEventListener("click", () => beginCardEdit(card.id));
+    actions.append(edit);
+  }
+  if (canEditSharedDeck && card.custom) {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "small-button danger";
@@ -1151,7 +1175,8 @@ function createCardListItem(card) {
     actions.append(remove);
   }
 
-  item.append(text, actions);
+  item.append(text);
+  if (canEditSharedDeck) item.append(actions);
   return item;
 }
 
@@ -1228,10 +1253,11 @@ function createWordCard() {
       : `№ ${currentWord.rank} из ${trainableWordCards().length}`);
   els.wordRank.textContent = `${position} · ${isNew ? "новая" : "повторение"}`;
   els.wordReveal.disabled = false;
-  els.wordEdit.hidden = false;
+  els.wordEdit.hidden = !canEditSharedDeck;
   els.wordEditor.hidden = true;
   renderWordGradeIntervals();
   const useInput = shouldTypeWordAnswer();
+  updateWordInputLabel();
   els.wordInputForm.hidden = !useInput;
   els.wordReveal.hidden = useInput;
   if (useInput) {
@@ -1267,7 +1293,7 @@ function renderWordGradeIntervals() {
 
 function checkTypedWordAnswer(force = false) {
   if (answered || !currentWord || !shouldTypeWordAnswer()) return;
-  const typed = normalizeWordAnswer(els.wordInput.value);
+  const typed = normalizeTypedWordAnswer(els.wordInput.value);
   if (!typed) return;
   const expected = expectedWordAnswers();
   const exact = expected.find((answer) => answer === typed);
@@ -1746,10 +1772,54 @@ function mergeSyncPayload(remotePayload) {
   return true;
 }
 
+function replaceSharedDeck(sharedDeck) {
+  if (!sharedDeck || typeof sharedDeck !== "object") return false;
+  wordOverrides = sharedDeck.wordOverrides && typeof sharedDeck.wordOverrides === "object"
+    ? sharedDeck.wordOverrides
+    : {};
+  customWords = sharedDeck.customWords && typeof sharedDeck.customWords === "object"
+    ? sharedDeck.customWords
+    : {};
+  wordLinks = sharedDeck.wordLinks && typeof sharedDeck.wordLinks === "object"
+    ? sharedDeck.wordLinks
+    : {};
+  localStorage.setItem(WORD_OVERRIDES_STORAGE_KEY, JSON.stringify(wordOverrides));
+  localStorage.setItem(CUSTOM_WORDS_STORAGE_KEY, JSON.stringify(customWords));
+  localStorage.setItem(WORD_LINKS_STORAGE_KEY, JSON.stringify(wordLinks));
+  if (currentWord) currentWord = findWordCard(currentWord.id);
+  if (!currentWord && activeDeckId === WORD_DECK_ID && wordDeck) {
+    createWordCard();
+  } else {
+    renderCurrentWordText();
+    renderCurrentWordRelations();
+  }
+  if (graphBrowseId) renderGraphBrowser();
+  renderCardList();
+  renderLinkEditor();
+  renderLinkSearchResults();
+  return true;
+}
+
+function setDeckEditPermission(allowed) {
+  canEditSharedDeck = allowed === true;
+  localStorage.setItem("trainer-can-edit-deck", canEditSharedDeck ? "1" : "0");
+  els.cardForm.hidden = !canEditSharedDeck;
+  els.deckReadonlyNote.hidden = canEditSharedDeck;
+  els.wordEdit.hidden = !canEditSharedDeck || !currentWord;
+  if (!canEditSharedDeck) els.wordEditor.hidden = true;
+  renderCardList();
+}
+
 window.TrainerData = Object.freeze({
   exportPayload: exportSyncPayload,
   mergePayload: mergeSyncPayload,
+  replaceSharedDeck,
 });
+
+window.addEventListener("trainer-deck-permission", (event) => {
+  setDeckEditPermission(event.detail?.canEditDeck === true);
+});
+setDeckEditPermission(canEditSharedDeck);
 
 els.answer.addEventListener("input", () => {
   if (activeDeckId !== "math" || !current) return;
@@ -1812,7 +1882,7 @@ els.wordAnswerMode.addEventListener("change", () => {
 });
 
 els.wordEdit.addEventListener("click", () => {
-  if (!currentWord) return;
+  if (!currentWord || !canEditSharedDeck) return;
   els.wordEditWord.value = effectiveWord(currentWord);
   els.wordTranslations.value = effectiveTranslations(currentWord).join("\n");
   els.wordEditDirection.value = cardSettingOverride(currentWord, "directionOverride", CARD_DIRECTIONS);
@@ -1824,8 +1894,8 @@ els.wordEdit.addEventListener("click", () => {
 
 els.wordEditor.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!currentWord) return;
-  const word = els.wordEditWord.value.trim();
+  if (!currentWord || !canEditSharedDeck) return;
+  const word = formatCardArrows(els.wordEditWord.value);
   const translations = parseTranslations(els.wordTranslations.value);
   const directionOverride = CARD_DIRECTIONS.includes(els.wordEditDirection.value) ? els.wordEditDirection.value : "inherit";
   const answerModeOverride = CARD_ANSWER_MODES.includes(els.wordEditAnswerMode.value) ? els.wordEditAnswerMode.value : "inherit";
@@ -1863,6 +1933,7 @@ els.wordEditor.addEventListener("submit", (event) => {
   renderCurrentWordRelations();
   if (!answered) {
     const useInput = shouldTypeWordAnswer();
+    updateWordInputLabel();
     els.wordInputForm.hidden = !useInput;
     els.wordReveal.hidden = useInput;
     if (useInput) {
@@ -1877,7 +1948,7 @@ els.wordEditor.addEventListener("submit", (event) => {
 });
 
 els.wordEditorReset.addEventListener("click", () => {
-  if (!currentWord) return;
+  if (!currentWord || !canEditSharedDeck) return;
   wordOverrides[currentWord.id] = { deleted: true, word: null, translations: null, updatedAt: Date.now() };
   saveWordOverrides();
   renderCurrentWordText();
@@ -1894,8 +1965,9 @@ els.wordEditorCancel.addEventListener("click", () => {
 
 els.cardForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!canEditSharedDeck) return;
   updateAutomaticDependencies();
-  let word = els.cardWord.value.trim();
+  let word = formatCardArrows(els.cardWord.value);
   const translations = parseTranslations(els.cardTranslations.value);
   const waitForDependencies = els.cardWaitDependencies.checked;
   const directionOverride = CARD_DIRECTIONS.includes(els.cardDirection.value) ? els.cardDirection.value : "inherit";
@@ -2010,6 +2082,12 @@ function updateCardWordEditors() {
 els.cardWord.addEventListener("input", updateCardWordEditors);
 els.cardWord.addEventListener("change", updateCardWordEditors);
 els.cardWord.addEventListener("focus", updateCardWordEditors);
+els.cardWord.addEventListener("blur", () => {
+  els.cardWord.value = formatCardArrows(els.cardWord.value);
+});
+els.wordEditWord.addEventListener("blur", () => {
+  els.wordEditWord.value = formatCardArrows(els.wordEditWord.value);
+});
 els.cardConfirmLemma.addEventListener("change", () => setCardFormMessage());
 
 els.cardSearch.addEventListener("input", () => {

@@ -26,6 +26,7 @@ HOST = os.environ.get("TRAINER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TRAINER_PORT", "8080"))
 COOKIE_SECURE = os.environ.get("TRAINER_COOKIE_SECURE", "0") == "1"
 ALLOW_REGISTRATION = os.environ.get("TRAINER_ALLOW_REGISTRATION", "1") == "1"
+DECK_ADMIN = os.environ.get("TRAINER_DECK_ADMIN", "alexbelks").strip().casefold()
 SESSION_SECONDS = 30 * 24 * 60 * 60
 MAX_BODY = 5 * 1024 * 1024
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
@@ -34,6 +35,17 @@ STATIC_FILES = {
     "manifest.webmanifest", "icon.svg", "DATA_SOURCES.md",
 }
 AUTH_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+SHARED_DECK_KEYS = ("wordOverrides", "customWords", "wordLinks")
+
+
+def can_edit_deck(user: sqlite3.Row) -> bool:
+    return str(user["username"]).casefold() == DECK_ADMIN
+
+
+def split_sync_payload(payload: dict) -> tuple[dict, dict]:
+    personal = {key: value for key, value in payload.items() if key not in SHARED_DECK_KEYS}
+    shared = {key: payload.get(key, {}) for key in SHARED_DECK_KEYS}
+    return personal, shared
 
 
 def db() -> sqlite3.Connection:
@@ -63,6 +75,12 @@ def initialize_database() -> None:
             CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
             CREATE TABLE IF NOT EXISTS sync_documents (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL DEFAULT 0,
+                payload TEXT NOT NULL DEFAULT '{}',
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS shared_documents (
+                name TEXT PRIMARY KEY,
                 revision INTEGER NOT NULL DEFAULT 0,
                 payload TEXT NOT NULL DEFAULT '{}',
                 updated_at INTEGER NOT NULL
@@ -213,7 +231,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
             if not user:
                 self.json_response(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
             else:
-                self.json_response(HTTPStatus.OK, {"authenticated": True, "username": user["username"]})
+                self.json_response(
+                    HTTPStatus.OK,
+                    {"authenticated": True, "username": user["username"], "canEditDeck": can_edit_deck(user)},
+                )
             return
         if path == "/api/sync":
             user = self.require_user()
@@ -223,13 +244,27 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 row = connection.execute(
                     "SELECT revision, payload, updated_at FROM sync_documents WHERE user_id = ?", (user["id"],)
                 ).fetchone()
-            if not row:
-                self.json_response(HTTPStatus.OK, {"revision": 0, "payload": {}, "updatedAt": 0})
-            else:
-                self.json_response(
-                    HTTPStatus.OK,
-                    {"revision": row["revision"], "payload": json.loads(row["payload"]), "updatedAt": row["updated_at"]},
-                )
+                shared_row = connection.execute(
+                    "SELECT revision, payload, updated_at FROM shared_documents WHERE name = 'word-deck'"
+                ).fetchone()
+            personal_payload = json.loads(row["payload"]) if row else {}
+            personal_payload, legacy_shared = split_sync_payload(personal_payload)
+            shared_payload = json.loads(shared_row["payload"]) if shared_row else None
+            # On the first deployment, the administrator's existing local/per-user deck
+            # is allowed to become the initial shared deck on the next PUT.
+            if shared_payload is None and can_edit_deck(user) and any(legacy_shared.values()):
+                shared_payload = legacy_shared
+            self.json_response(
+                HTTPStatus.OK,
+                {
+                    "revision": row["revision"] if row else 0,
+                    "payload": personal_payload,
+                    "updatedAt": row["updated_at"] if row else 0,
+                    "deckRevision": shared_row["revision"] if shared_row else 0,
+                    "sharedDeck": shared_payload,
+                    "canEditDeck": can_edit_deck(user),
+                },
+            )
             return
         self.serve_static(path)
 
@@ -270,12 +305,19 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if value is None:
             return
         revision = value.get("revision")
+        deck_revision = value.get("deckRevision", 0)
         payload = value.get("payload")
-        if not isinstance(revision, int) or revision < 0 or not isinstance(payload, dict):
+        if (
+            not isinstance(revision, int) or revision < 0
+            or not isinstance(deck_revision, int) or deck_revision < 0
+            or not isinstance(payload, dict)
+        ):
             self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Некорректные данные синхронизации"})
             return
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        if len(encoded.encode()) > MAX_BODY:
+        personal_payload, shared_payload = split_sync_payload(payload)
+        encoded = json.dumps(personal_payload, ensure_ascii=False, separators=(",", ":"))
+        shared_encoded = json.dumps(shared_payload, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode()) + len(shared_encoded.encode()) > MAX_BODY:
             self.json_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Данные слишком велики"})
             return
         now = int(time.time() * 1000)
@@ -284,16 +326,24 @@ class TrainerHandler(BaseHTTPRequestHandler):
             row = connection.execute(
                 "SELECT revision, payload, updated_at FROM sync_documents WHERE user_id = ?", (user["id"],)
             ).fetchone()
+            shared_row = connection.execute(
+                "SELECT revision, payload, updated_at FROM shared_documents WHERE name = 'word-deck'"
+            ).fetchone()
             current_revision = row["revision"] if row else 0
-            if revision != current_revision:
+            current_deck_revision = shared_row["revision"] if shared_row else 0
+            deck_conflict = can_edit_deck(user) and deck_revision != current_deck_revision
+            if revision != current_revision or deck_conflict:
                 connection.rollback()
                 self.json_response(
                     HTTPStatus.CONFLICT,
                     {
                         "error": "Данные изменились на другом устройстве",
                         "revision": current_revision,
-                        "payload": json.loads(row["payload"]) if row else {},
+                        "payload": split_sync_payload(json.loads(row["payload"]))[0] if row else {},
                         "updatedAt": row["updated_at"] if row else 0,
+                        "deckRevision": current_deck_revision,
+                        "sharedDeck": json.loads(shared_row["payload"]) if shared_row else None,
+                        "canEditDeck": can_edit_deck(user),
                     },
                 )
                 return
@@ -309,8 +359,31 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 """,
                 (user["id"], new_revision, encoded, now),
             )
+            new_deck_revision = current_deck_revision
+            existing_shared_encoded = shared_row["payload"] if shared_row else None
+            if can_edit_deck(user) and shared_encoded != existing_shared_encoded:
+                new_deck_revision += 1
+                connection.execute(
+                    """
+                    INSERT INTO shared_documents(name, revision, payload, updated_at)
+                    VALUES ('word-deck', ?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET
+                        revision = excluded.revision,
+                        payload = excluded.payload,
+                        updated_at = excluded.updated_at
+                    """,
+                    (new_deck_revision, shared_encoded, now),
+                )
             connection.commit()
-        self.json_response(HTTPStatus.OK, {"revision": new_revision, "updatedAt": now})
+        self.json_response(
+            HTTPStatus.OK,
+            {
+                "revision": new_revision,
+                "deckRevision": new_deck_revision,
+                "updatedAt": now,
+                "canEditDeck": can_edit_deck(user),
+            },
+        )
 
     def handle_auth(self, path: str) -> None:
         if not self.auth_rate_allowed():
@@ -355,7 +428,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
         token = self.create_session(user_id)
         self.json_response(
             HTTPStatus.OK,
-            {"authenticated": True, "username": username},
+            {"authenticated": True, "username": username, "canEditDeck": username.casefold() == DECK_ADMIN},
             {"Set-Cookie": self.session_cookie(token)},
         )
 
