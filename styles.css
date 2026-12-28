@@ -18,7 +18,7 @@ body {
     #f5f2ff;
 }
 
-button, input { font: inherit; }
+button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 
 .app-shell {
@@ -138,6 +138,37 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 }
 .settings-note { margin: -4px 0 0; color: #6b6672; font-size: .9rem; }
 
+.card-manager {
+  border-top: 1px solid #ded5f5;
+  padding-top: 14px;
+}
+.card-manager summary { color: #544081; font-weight: 750; cursor: pointer; }
+.card-manager-body { display: grid; gap: 20px; margin-top: 16px; }
+.card-form { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: #f7f4ff; }
+.card-form h3 { margin: 0 0 2px; font-size: 1.05rem; }
+.card-form label, .card-list-tools { display: grid; gap: 6px; font-weight: 700; }
+.card-form input, .card-form textarea, .card-list-tools input {
+  width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #c9c1d9;
+  border-radius: 11px; background: #fff;
+}
+.card-form textarea { resize: vertical; }
+.card-form-actions, .card-pagination, .card-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.card-list-tools .settings-note { margin-top: 2px; font-weight: 400; }
+.card-list { display: grid; gap: 8px; }
+.card-list-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 12px; border: 1px solid #e1dbea; border-radius: 13px; background: rgba(255, 255, 255, .8);
+}
+.card-list-item strong, .card-list-item p, .card-list-item span { display: block; overflow-wrap: anywhere; }
+.card-list-item p { margin: 3px 0; color: #4e4955; }
+.card-list-item span { color: #7a7482; font-size: .82rem; }
+.card-list-actions { justify-content: flex-end; }
+.small-button.danger { background: #fde9e7; color: #9c2018; }
+.card-list-empty { margin: 4px 0; color: #6b6672; text-align: center; }
+.card-pagination { justify-content: center; }
+.card-pagination span { min-width: 70px; color: #6b6672; text-align: center; }
+.card-pagination button:disabled { opacity: .45; cursor: default; }
+
 .srs-settings {
   display: grid;
   gap: 14px;
@@ -240,10 +271,12 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
 .word-editor { display: grid; gap: 10px; margin: 16px 0; text-align: left; }
 .word-editor[hidden] { display: none; }
 .word-editor label { font-weight: 700; }
-.word-editor textarea {
+.word-editor input, .word-editor textarea {
   width: 100%; padding: 10px 12px; border: 1px solid #c9c1d9; border-radius: 12px;
-  background: #fff; font: inherit; resize: vertical;
+  background: #fff;
 }
+.word-editor input { min-height: 44px; }
+.word-editor textarea { resize: vertical; }
 .word-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .word-input-form { display: grid; gap: 10px; margin-top: 22px; text-align: left; }
 .word-input-form[hidden] { display: none; }
@@ -328,6 +361,8 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: #6750a4; }
   .srs-parameters { grid-template-columns: 1fr; }
   .srs-intervals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .word-grades { grid-template-columns: repeat(2, 1fr); }
+  .card-list-item { grid-template-columns: 1fr; }
+  .card-list-actions { justify-content: flex-start; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
