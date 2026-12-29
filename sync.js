@@ -126,12 +126,20 @@
     setStatus("syncing", "Синхронизация…");
     setMessage("Синхронизация…");
     try {
+      const previousRevision = revision;
+      const previousDeckRevision = deckRevision;
       const remote = await api("/api/sync");
-      revision = remote.revision;
-      deckRevision = Number(remote.deckRevision) || 0;
+      const remoteRevision = Number(remote.revision) || 0;
+      const remoteDeckRevision = Number(remote.deckRevision) || 0;
+      const hasRemoteChanges = remoteRevision !== previousRevision || remoteDeckRevision !== previousDeckRevision;
+      const firstSync = previousRevision === 0 && previousDeckRevision === 0;
+      revision = remoteRevision;
+      deckRevision = remoteDeckRevision;
       canEditDeck = remote.canEditDeck === true;
-      window.TrainerData.mergePayload(remote.payload || {});
-      applySharedDeck(remote.sharedDeck);
+      if (firstSync || hasRemoteChanges || shouldPush) {
+        window.TrainerData.mergePayload(remote.payload || {});
+        applySharedDeck(remote.sharedDeck);
+      }
       renderAccount();
       if (shouldPush) await pushWithConflictResolution(revision);
       setStatus("synced", syncedLabel());
@@ -175,7 +183,7 @@
       authenticated = true;
       username = account.username;
       canEditDeck = account.canEditDeck === true;
-      dirty = true;
+      dirty = false;
       renderAccount();
       await synchronize();
     } catch (error) {
@@ -209,7 +217,7 @@
       els.password.value = "";
       revision = 0;
       deckRevision = 0;
-      dirty = true;
+      dirty = false;
       renderAccount();
       await synchronize();
     } catch (error) {

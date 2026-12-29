@@ -1661,6 +1661,7 @@ function createCardInsertControl(coursePosition) {
 
 function renderCardList() {
   if (!els.cardList) return;
+  if (!els.cardManager.open) return;
   restoreCardFormLocation();
   const query = normalizeWordAnswer(els.cardSearch.value);
   const sequence = coursePreviewEntries();
