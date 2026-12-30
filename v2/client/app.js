@@ -38,7 +38,6 @@ let studyIndex = 0;
 let studyRevealed = false;
 let studyAudioKey = "";
 let studySettings = null;
-let studyQueueTimer = null;
 let visibleCards = [];
 let cardsHasMore = false;
 let cardsLoading = false;
@@ -74,7 +73,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=34").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=35").catch(() => {}));
 }
 
 function showModal() {
@@ -662,16 +661,12 @@ async function openStudyWorkspace(slug, name) {
     renderStudyCard();
     attachStudyAudioButtons();
     maybePlayStudyAudio(studyCards[studyIndex], "front");
-    if (studyQueueTimer) clearInterval(studyQueueTimer);
-    studyQueueTimer = setInterval(() => { refreshStudyDueCards().catch(() => {}); }, 10000);
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
   }
 }
 
 function closeStudyWorkspace() {
-  if (studyQueueTimer) clearInterval(studyQueueTimer);
-  studyQueueTimer = null;
   studyWorkspace.hidden = true;
   deckList.hidden = false;
   document.querySelector(".topbar").hidden = false;
