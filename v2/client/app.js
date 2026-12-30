@@ -5,6 +5,7 @@ const closeButton = document.querySelector("#close-modal-button");
 const cancelButton = document.querySelector("#cancel-button");
 const form = document.querySelector("#deck-form");
 const contextMenu = document.querySelector("#context-menu");
+const cardContextMenu = document.querySelector("#card-context-menu");
 const toast = document.querySelector("#toast");
 const deckList = document.querySelector("#deck-list");
 const settingsBackdrop = document.querySelector("#settings-backdrop");
@@ -23,6 +24,7 @@ let settingsDeckSlug = null;
 let currentDeckSlug = null;
 let currentDeckName = null;
 let activeInsertIndex = null;
+let contextCardId = null;
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
   order: "frequency",
@@ -53,7 +55,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=9").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=14").catch(() => {}));
 }
 
 function showModal() {
@@ -215,6 +217,61 @@ function escapeHtml(value) {
   }[character]));
 }
 
+function renderMarkdown(value) {
+  let source = String(value ?? "");
+  const placeholders = [];
+  const addPlaceholder = (html) => {
+    const token = `TRAINERBLOCKTOKEN${placeholders.length}END`;
+    placeholders.push({ token, html });
+    return token;
+  };
+  source = source.replace(/!\[([^\]]*)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/g, (match, alt, url, title) => {
+    if (!/^(https?:\/\/|\/|\.\/)/i.test(url)) return match;
+    const titleAttribute = title ? ` title="${escapeHtml(title)}"` : "";
+    return addPlaceholder(`<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" loading="lazy"${titleAttribute}>`);
+  });
+  source = source.replace(/\$\$([\s\S]+?)\$\$/g, (match, expression) => {
+    if (!window.katex) return addPlaceholder(`<code class="formula-fallback">${escapeHtml(expression.trim())}</code>`);
+    return addPlaceholder(`<div class="math-display">${window.katex.renderToString(expression.trim(), { displayMode: true, throwOnError: false })}</div>`);
+  });
+  source = source.replace(/\$([^$\n]+?)\$/g, (match, expression) => {
+    if (!window.katex) return addPlaceholder(`<code class="formula-fallback">${escapeHtml(expression.trim())}</code>`);
+    return addPlaceholder(window.katex.renderToString(expression.trim(), { throwOnError: false }));
+  });
+  const escaped = escapeHtml(source);
+  const lines = escaped.split("\n");
+  let html = "";
+  let inList = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    const listMatch = line.match(/^\s*[-*]\s+(.+)$/);
+    if (listMatch) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${listMatch[1]}</li>`;
+      continue;
+    }
+    if (inList) { html += "</ul>"; inList = false; }
+    if (!line.trim()) continue;
+    const heading = line.match(/^\s*(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      html += `<h${level}>${heading[2]}</h${level}>`;
+    } else {
+      html += `<p>${line}</p>`;
+    }
+  }
+  if (inList) html += "</ul>";
+  html = html
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
+    .replace(/(^|[^_])_([^_]+)_/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  for (const { token, html: block } of placeholders) html = html.replaceAll(token, block);
+  return html;
+}
+
 function renderDecks(decks) {
   if (!decks.length) {
     deckList.innerHTML = `
@@ -261,6 +318,7 @@ function cardFormTemplate(index) {
       <h3>Новая карточка</h3>
       <label>Лицевая сторона<textarea name="front" required placeholder="Вопрос, слово или заголовок"></textarea></label>
       <label>Обратная сторона<textarea name="back" required placeholder="Перевод, ответ или теория"></textarea></label>
+      <label>Изображение <span>(необязательно)</span><input name="image" type="file" accept="image/*"></label>
       <div class="settings-grid">
         <label>Показывать сначала<select name="showFirst">
           <option value="random">Случайную сторону</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
@@ -276,8 +334,9 @@ function cardFormTemplate(index) {
 
 function renderCards(cards) {
   const parts = [];
+  if (activeInsertIndex === null) parts.push(`<button class="insert-card insert-card-top" type="button" data-insert-card="0" aria-label="Добавить карточку перед первой">＋</button>`);
   if (!cards.length && activeInsertIndex === null) {
-    parts.push(`<div class="card-empty">В этой колоде пока нет карточек.<br><button class="secondary-button" type="button" data-insert-card="0">＋ Добавить первую</button></div>`);
+    parts.push(`<div class="card-empty">В этой колоде пока нет карточек. Нажмите на плюс выше, чтобы добавить первую.</div>`);
   } else {
     for (let index = 0; index <= cards.length; index += 1) {
       if (activeInsertIndex === index) parts.push(cardFormTemplate(index));
@@ -285,13 +344,32 @@ function renderCards(cards) {
       const card = cards[index];
       parts.push(`<article class="card-item" data-card-id="${escapeHtml(card.id)}">
         <div class="card-face" data-toggle-card><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
-        <div class="card-back" hidden><div class="card-face-label">Обратная сторона</div><p class="card-face-text">${escapeHtml(card.back || "")}</p>
+        <div class="card-back" hidden><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
           <details class="card-settings"><summary>Настройки карточки</summary><p>Сначала: ${escapeHtml(card.showFirst || "настройки колоды")}; ответ: ${escapeHtml(card.answerMode || "настройки колоды")}</p></details>
         </div></article>`);
       parts.push(`<button class="insert-card" type="button" data-insert-card="${index + 1}" aria-label="Добавить карточку между карточками">＋</button>`);
     }
   }
   cardList.innerHTML = parts.join("");
+}
+
+function cardEditTemplate(card) {
+  return `<form class="inline-card-form" data-card-edit-form data-card-id="${escapeHtml(card.id)}">
+    <h3>Изменить карточку</h3>
+    <label>Лицевая сторона<textarea name="front" required>${escapeHtml(card.front || "")}</textarea></label>
+    <label>Обратная сторона<textarea name="back" required>${escapeHtml(card.back || "")}</textarea></label>
+    <label>Заменить изображение <span>(необязательно)</span><input name="image" type="file" accept="image/*"></label>
+    <div class="settings-grid">
+      <label>Показывать сначала<select name="showFirst">
+        <option value="random" ${card.showFirst === "random" ? "selected" : ""}>Случайную сторону</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
+      </select></label>
+      <label>Способ ответа<select name="answerMode">
+        <option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="none" ${card.answerMode === "none" ? "selected" : ""}>Без ввода ответа</option>
+      </select></label>
+    </div>
+    <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
+    <div class="form-actions"><button class="secondary-button" type="button" data-cancel-card-edit>Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
+  </form>`;
 }
 
 async function openCardWorkspace(slug, name) {
@@ -318,10 +396,58 @@ function closeCardWorkspace() {
   document.querySelector(".topbar").hidden = false;
 }
 
+function openCardContextMenu(cardId, x, y) {
+  contextCardId = cardId;
+  cardContextMenu.hidden = false;
+  cardContextMenu.style.left = `${Math.min(x, window.innerWidth - 180)}px`;
+  cardContextMenu.style.top = `${Math.min(y, window.innerHeight - 100)}px`;
+}
+
+function closeCardContextMenu() {
+  cardContextMenu.hidden = true;
+  contextCardId = null;
+}
+
+async function uploadCardImage(slug, cardId, file) {
+  if (!file || !file.size) return "";
+  if (!file.type.startsWith("image/")) throw new Error("Можно загружать только изображения");
+  if (file.size > 10 * 1024 * 1024) throw new Error("Изображение должно быть меньше 10 МБ");
+  const extension = (file.name.split(".").pop() || "img").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "img";
+  const imagePath = `/trainer/decks/${slug}/cards/${cardId}/image.${extension}`;
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(imagePath)}`, {
+    method: "PUT", headers: { "Content-Type": file.type }, body: file,
+  });
+  if (!response.ok) throw new Error("Не удалось загрузить изображение");
+  const imageUrl = `/api/v2/files?path=${encodeURIComponent(imagePath)}`;
+  return `![${file.name.replace(/\.[^.]+$/, "")}](${imageUrl})`;
+}
+
+async function editCard(cardId) {
+  closeCardContextMenu();
+  const cards = await loadCards(currentDeckSlug);
+  const card = cards.find((item) => item.id === cardId);
+  const item = cardList.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`);
+  if (!card || !item) return;
+  item.innerHTML = cardEditTemplate(card);
+  item.querySelector("textarea")?.focus();
+}
+
+async function deleteCard(cardId) {
+  closeCardContextMenu();
+  if (!window.confirm("Удалить эту карточку?")) return;
+  const cards = await loadCards(currentDeckSlug);
+  const card = cards.find((item) => item.id === cardId);
+  if (!card) return;
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(card.path)}`, { method: "DELETE" });
+  if (!response.ok) throw new Error("Не удалось удалить карточку");
+  renderCards(await loadCards(currentDeckSlug));
+  showToast("Карточка удалена.");
+}
+
 async function saveNewCard(formElement) {
   const data = new FormData(formElement);
   const front = String(data.get("front") || "").trim();
-  const back = String(data.get("back") || "").trim();
+  let back = String(data.get("back") || "").trim();
   if (!front || !back || !currentDeckSlug) return;
   const id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const insertIndex = Number(formElement.dataset.index) || 0;
@@ -333,6 +459,8 @@ async function saveNewCard(formElement) {
     answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
   };
+  const imageMarkdown = await uploadCardImage(currentDeckSlug, id, data.get("image"));
+  if (imageMarkdown) card.back = `${back}${back ? "\n\n" : ""}${imageMarkdown}`;
   await Promise.all(existingCards.filter((item) => (Number(item.position) || 0) >= insertIndex).map((item) => {
     const { path, ...payload } = item;
     return fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
@@ -476,6 +604,54 @@ cardList.addEventListener("submit", async (event) => {
   try { await saveNewCard(cardForm); } catch (error) { showToast(error.message); button.disabled = false; }
 });
 
+cardList.addEventListener("contextmenu", (event) => {
+  const item = event.target.closest(".card-item");
+  if (!item) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openCardContextMenu(item.dataset.cardId, event.clientX, event.clientY);
+});
+
+cardContextMenu.addEventListener("click", async (event) => {
+  const action = event.target.closest("button")?.dataset.cardAction;
+  if (!action || !contextCardId) return;
+  try {
+    if (action === "edit") await editCard(contextCardId);
+    if (action === "delete") await deleteCard(contextCardId);
+  } catch (error) {
+    closeCardContextMenu();
+    showToast(error.message);
+  }
+});
+
+cardList.addEventListener("submit", async (event) => {
+  const editForm = event.target.closest("[data-card-edit-form]");
+  if (!editForm) return;
+  event.preventDefault();
+  const data = new FormData(editForm);
+  const cardId = editForm.dataset.cardId;
+  const cards = await loadCards(currentDeckSlug);
+  const current = cards.find((item) => item.id === cardId);
+  if (!current) return;
+  const { path, ...payload } = current;
+  let back = String(data.get("back") || "").trim();
+  const imageMarkdown = await uploadCardImage(currentDeckSlug, cardId, data.get("image"));
+  if (imageMarkdown) back = `${back}${back ? "\n\n" : ""}${imageMarkdown}`;
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on" }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
+  renderCards(await loadCards(currentDeckSlug));
+  showToast("Карточка сохранена.");
+});
+
+cardList.addEventListener("click", async (event) => {
+  if (!event.target.closest("[data-cancel-card-edit]")) return;
+  renderCards(await loadCards(currentDeckSlug));
+});
+
 let deckCreationInProgress = false;
 
 async function submitDeck(event) {
@@ -574,7 +750,8 @@ document.addEventListener("click", (event) => {
     openContextMenu(trigger.closest(".deck-card").dataset.deck, rect.left, rect.bottom + 6);
     return;
   }
-  if (!event.target.closest(".context-menu")) closeContextMenu();
+  if (!event.target.closest("#context-menu")) closeContextMenu();
+  if (!event.target.closest("#card-context-menu")) closeCardContextMenu();
 });
 
 contextMenu.addEventListener("click", async (event) => {
@@ -600,7 +777,7 @@ contextMenu.addEventListener("click", async (event) => {
     if (slug) openSettings(slug);
     return;
   }
-  const labels = { study: "Обучение подключим позже.", edit: "Редактирование подключим позже.", delete: "Удаление подключим позже." };
+  const labels = { study: "Обучение подключим позже.", delete: "Удаление подключим позже." };
   showToast(labels[action]);
   closeContextMenu();
 });

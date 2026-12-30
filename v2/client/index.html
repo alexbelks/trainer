@@ -8,6 +8,8 @@
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" href="./icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <title>Trainer v2</title>
   </head>
   <body>
@@ -82,8 +84,12 @@
     <div class="context-menu" id="context-menu" hidden>
       <button type="button" data-action="study">Учить</button>
       <button type="button" data-action="settings">Настройки</button>
-      <button type="button" data-action="edit">Изменить</button>
       <button class="danger-item" type="button" data-action="delete">Удалить</button>
+    </div>
+
+    <div class="context-menu" id="card-context-menu" hidden>
+      <button type="button" data-card-action="edit">Изменить</button>
+      <button class="danger-item" type="button" data-card-action="delete">Удалить</button>
     </div>
 
     <div class="modal-backdrop" id="settings-backdrop" hidden>
