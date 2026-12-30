@@ -1,0 +1,16 @@
+services:
+  trainer-v2:
+    build: .
+    restart: unless-stopped
+    environment:
+      TRAINER_V2_HOST: 0.0.0.0
+      TRAINER_V2_PORT: 8082
+      TRAINER_V2_DATABASE: /data/trainer-v2.db
+      TRAINER_V2_BLOB_ROOT: /data/blobs
+    volumes:
+      - trainer_v2_data:/data
+    ports:
+      - "127.0.0.1:8082:8082"
+
+volumes:
+  trainer_v2_data:
