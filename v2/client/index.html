@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#6750a4">
+    <meta name="description" content="Лёгкое приложение для изучения карточек">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+    <title>Trainer v2</title>
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">TRAINER V2</p>
+          <h1>Мои колоды</h1>
+          <p class="subtitle">Выберите колоду для занятий или создайте новую.</p>
+        </div>
+        <button class="primary-button" id="add-deck-button" type="button">＋ Новая колода</button>
+      </header>
+
+      <section class="deck-list" id="deck-list" aria-label="Список колод">
+        <div class="empty-state">
+          <div class="empty-icon">＋</div>
+          <h2>Колоды пока не добавлены</h2>
+          <p>Создайте первую колоду, чтобы начать.</p>
+          <button class="secondary-button" id="empty-add-button" type="button">Создать колоду</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <button class="close-button" id="close-modal-button" type="button" aria-label="Закрыть">×</button>
+        <h2 id="modal-title">Новая колода</h2>
+        <form id="deck-form">
+          <label for="deck-name">Название колоды</label>
+          <input id="deck-name" name="name" type="text" placeholder="Например, Английские слова" autocomplete="off">
+          <label for="deck-description">Описание <span>(необязательно)</span></label>
+          <textarea id="deck-description" name="description" rows="3" placeholder="Короткое описание колоды"></textarea>
+          <div class="form-actions">
+            <button class="secondary-button" id="cancel-button" type="button">Отмена</button>
+            <button class="primary-button" type="submit">Создать</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <div class="context-menu" id="context-menu" hidden>
+      <button type="button" data-action="study">Учить</button>
+      <button type="button" data-action="edit">Изменить</button>
+      <button class="danger-item" type="button" data-action="delete">Удалить</button>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

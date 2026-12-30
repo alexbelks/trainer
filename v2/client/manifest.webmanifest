@@ -1,0 +1,17 @@
+{
+  "name": "Trainer v2",
+  "short_name": "Trainer",
+  "description": "Приложение для изучения карточек",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f4ff",
+  "theme_color": "#6750a4",
+  "icons": [{
+    "src": "./icon.svg",
+    "sizes": "any",
+    "type": "image/svg+xml",
+    "purpose": "any maskable"
+  }]
+}

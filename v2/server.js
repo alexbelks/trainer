@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATABASE = path.resolve(process.env.TRAINER_V2_DATABASE || path.join(ROOT, "data", "trainer-v2.db"));
 const BLOB_ROOT = path.resolve(process.env.TRAINER_V2_BLOB_ROOT || path.join(ROOT, "data", "blobs"));
+const CLIENT_ROOT = path.join(ROOT, "client");
 const HOST = process.env.TRAINER_V2_HOST || "127.0.0.1";
 const PORT = Number(process.env.TRAINER_V2_PORT || 8082);
 const MAX_BLOB_SIZE = 256 * 1024 * 1024;
@@ -243,6 +244,35 @@ function sendJson(response, statusCode, value) {
     "Content-Length": body.length,
   });
   response.end(body);
+}
+
+const CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+async function serveClient(url, response) {
+  const requested = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+  const filename = path.resolve(CLIENT_ROOT, `.${requested}`);
+  if (filename !== CLIENT_ROOT && !filename.startsWith(`${CLIENT_ROOT}${path.sep}`)) {
+    sendJson(response, 403, { error: "Forbidden" });
+    return;
+  }
+  try {
+    const stat = await fsp.stat(filename);
+    if (!stat.isFile()) throw new Error("Not a file");
+    response.writeHead(200, {
+      "Content-Type": CONTENT_TYPES[path.extname(filename)] || "application/octet-stream",
+      "Content-Length": stat.size,
+      "Cache-Control": "no-cache",
+    });
+    fs.createReadStream(filename).pipe(response);
+  } catch {
+    sendJson(response, 404, { error: "Not found" });
+  }
 }
 
 async function readBody(request) {
@@ -658,6 +688,10 @@ const server = http.createServer(async (request, response) => {
     }
     if (subscriptionMatch && request.method === "DELETE") {
       deleteSubscription(decodeURIComponent(subscriptionMatch[1]), response);
+      return;
+    }
+    if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
+      await serveClient(url, response);
       return;
     }
     sendJson(response, 404, { error: "Not found" });
