@@ -34,7 +34,6 @@ let activeInsertIndex = null;
 let contextCardId = null;
 let studyCards = [];
 let studyStates = {};
-let studyIndex = 0;
 let studyRevealed = false;
 let studyAudioKey = "";
 let studySettings = null;
@@ -73,7 +72,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=36").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=38").catch(() => {}));
 }
 
 function showModal() {
@@ -566,36 +565,29 @@ function maybePlayStudyAudio(card, side) {
   playStudyAudio(card, side).catch(() => {});
 }
 
-async function refreshStudyDueCards() {
+async function refreshStudyQueue() {
   const now = Date.now();
-  const answeredCardId = studyCards[studyIndex - 1]?.id;
   const dueIds = Object.entries(studyStates)
-    .filter(([id, state]) => id !== answeredCardId && Number(state?.due) <= now)
+    .filter(([, state]) => Number(state?.due) <= now)
+    .sort(([, left], [, right]) => Number(left?.due) - Number(right?.due))
     .map(([id]) => id);
-  if (!dueIds.length) return;
   const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dueIds, knownIds: Object.keys(studyStates), freshLimit: 1 }),
+    body: JSON.stringify({ dueIds, knownIds: Object.keys(studyStates), freshLimit: studyCards.length ? 1 : 50 }),
   });
   if (!response.ok) return;
   const result = await response.json().catch(() => ({}));
+  const incoming = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
   const dueSet = new Set(dueIds);
-  const dueCards = [...new Map(
-    (result.cards || [])
-      .filter((card) => dueSet.has(card.id) && card.id !== answeredCardId)
-      .map((card) => [card.id, card]),
-  ).values()];
-  if (!dueCards.length) return;
-  const dueCardIds = new Set(dueCards.map((card) => card.id));
-  const remaining = studyCards
-    .slice(studyIndex + 1)
-    .filter((card) => card.id !== answeredCardId && !dueCardIds.has(card.id));
-  studyCards.splice(studyIndex + 1, studyCards.length - studyIndex - 1, ...dueCards, ...remaining);
+  const dueCards = incoming.filter((card) => dueSet.has(card.id));
+  const remaining = studyCards.filter((card) => !dueSet.has(card.id));
+  const fresh = incoming.filter((card) => !dueSet.has(card.id) && !remaining.some((item) => item.id === card.id));
+  studyCards = [...dueCards, ...remaining, ...fresh];
 }
 
 function renderStudyCard() {
-  const card = studyCards[studyIndex];
+  const card = studyCards[0];
   if (!card) {
     studyCard.innerHTML = `<div class="study-empty">На сегодня карточек нет.</div>`;
     return;
@@ -618,7 +610,7 @@ function renderStudyCard() {
 }
 
 function attachStudyAudioButtons() {
-  const card = studyCards[studyIndex];
+  const card = studyCards[0];
   if (!card) return;
   const frontLabel = studyCard.querySelector(".study-card-face .card-face-label");
   const backLabel = studyCard.querySelector(".study-card-answer .card-face-label");
@@ -662,12 +654,11 @@ async function openStudyWorkspace(slug, name) {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Не удалось загрузить карточки для обучения");
     studyCards = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
-    studyIndex = 0;
     studyRevealed = false;
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
-    maybePlayStudyAudio(studyCards[studyIndex], "front");
+    maybePlayStudyAudio(studyCards[0], "front");
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
   }
@@ -681,7 +672,7 @@ function closeStudyWorkspace() {
 }
 
 async function gradeStudyCard(quality) {
-  const card = studyCards[studyIndex];
+  const card = studyCards[0];
   if (!card) return;
   const settings = studySettings;
   const now = Date.now();
@@ -692,13 +683,13 @@ async function gradeStudyCard(quality) {
   });
   studyStates[card.id] = result.newState;
   await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
-  studyIndex += 1;
-  await refreshStudyDueCards();
+  studyCards.shift();
+  await refreshStudyQueue();
   studyRevealed = false;
   studyAudioKey = "";
   renderStudyCard();
   attachStudyAudioButtons();
-  maybePlayStudyAudio(studyCards[studyIndex], "front");
+  maybePlayStudyAudio(studyCards[0], "front");
 }
 
 function openCardContextMenu(cardId, x, y) {
@@ -1120,14 +1111,14 @@ studyCard.addEventListener("click", async (event) => {
   const audioButton = event.target.closest("[data-study-audio]");
   if (audioButton) {
     event.stopPropagation();
-    try { await playStudyAudio(studyCards[studyIndex], audioButton.dataset.studyAudio); } catch (error) { showToast(error.message); }
+    try { await playStudyAudio(studyCards[0], audioButton.dataset.studyAudio); } catch (error) { showToast(error.message); }
     return;
   }
   if (event.target.closest("[data-study-reveal]")) {
     studyRevealed = true;
     renderStudyCard();
     attachStudyAudioButtons();
-    maybePlayStudyAudio(studyCards[studyIndex], "back");
+    maybePlayStudyAudio(studyCards[0], "back");
     return;
   }
   const grade = event.target.closest("[data-study-quality]");
