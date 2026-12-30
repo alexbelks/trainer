@@ -37,7 +37,7 @@
         <h2 id="modal-title">Новая колода</h2>
         <form id="deck-form">
           <label for="deck-name">Название колоды</label>
-          <input id="deck-name" name="name" type="text" placeholder="Например, Английские слова" autocomplete="off">
+          <input id="deck-name" name="name" type="text" placeholder="Например, Учебная колода" autocomplete="off">
           <label for="deck-description">Описание <span>(необязательно)</span></label>
           <textarea id="deck-description" name="description" rows="3" placeholder="Короткое описание колоды"></textarea>
           <fieldset class="settings-fieldset">
@@ -50,13 +50,13 @@
             <label for="deck-show-first">Показывать сначала</label>
             <select id="deck-show-first" name="showFirst">
               <option value="random">Оба варианта случайно</option>
-              <option value="english">Английскую сторону</option>
-              <option value="russian">Русскую сторону</option>
+              <option value="front">Лицевую сторону</option>
+              <option value="back">Обратную сторону</option>
             </select>
             <label for="deck-answer-mode">Способ ответа</label>
             <select id="deck-answer-mode" name="answerMode">
-              <option value="en-for-ru">Вводить английское для русского</option>
-              <option value="ru-for-en">Вводить русское для английского</option>
+              <option value="front-for-back">Вводить ответ для обратной стороны</option>
+              <option value="back-for-front">Вводить ответ для лицевой стороны</option>
               <option value="both">Случайное направление</option>
             </select>
           </fieldset>
@@ -89,13 +89,13 @@
           <label for="settings-show-first">Показывать сначала</label>
           <select id="settings-show-first" name="showFirst">
             <option value="random">Оба варианта случайно</option>
-            <option value="english">Английскую сторону</option>
-            <option value="russian">Русскую сторону</option>
+            <option value="front">Лицевую сторону</option>
+            <option value="back">Обратную сторону</option>
           </select>
           <label for="settings-answer-mode">Способ ответа</label>
           <select id="settings-answer-mode" name="answerMode">
-            <option value="en-for-ru">Вводить английское для русского</option>
-            <option value="ru-for-en">Вводить русское для английского</option>
+            <option value="front-for-back">Вводить ответ для обратной стороны</option>
+            <option value="back-for-front">Вводить ответ для лицевой стороны</option>
             <option value="both">Случайное направление</option>
           </select>
           <fieldset class="settings-fieldset">
@@ -126,6 +126,7 @@
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="./srs.js" defer></script>
+    <script src="./sync-state.js" defer></script>
     <script src="./app.js" defer></script>
   </body>
 </html>

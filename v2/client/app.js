@@ -20,7 +20,7 @@ let settingsDeckSlug = null;
 const DEFAULT_DECK_SETTINGS = Object.freeze({
   order: "frequency",
   showFirst: "random",
-  answerMode: "en-for-ru",
+  answerMode: "front-for-back",
   srsEnabled: true,
   pTarget: 0.75,
   lambdaStat: 0.15,
@@ -109,9 +109,9 @@ async function openSettings(slug) {
   settingsDeckName.textContent = `Колода: ${slug}`;
   let settings = {};
   try {
-    const path = `/trainer/decks/${slug}/settings.json`;
+    const path = `/trainer/decks/${slug}/deck.json`;
     const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
-    if (response.ok) settings = await response.json();
+    if (response.ok) settings = (await response.json()).settings || {};
   } catch {
     settings = {};
   }
@@ -131,11 +131,17 @@ async function saveSettings(event) {
   const button = settingsForm.querySelector("button[type=submit]");
   button.disabled = true;
   try {
-    const path = `/trainer/decks/${settingsDeckSlug}/settings.json`;
+    const path = `/trainer/decks/${settingsDeckSlug}/deck.json`;
+    const existingResponse = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
+    const existing = existingResponse.ok ? await existingResponse.json() : {};
     const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settingsFromForm()),
+      body: JSON.stringify({
+        name: existing.name || settingsDeckSlug,
+        description: existing.description || "",
+        settings: settingsFromForm(),
+      }),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Не удалось сохранить настройки");
@@ -203,15 +209,19 @@ async function createDeck(deck) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось создать колоду");
-  const settingsPath = `/trainer/decks/${deck.slug}/settings.json`;
+  const deckPath = `/trainer/decks/${deck.slug}/deck.json`;
   try {
-    const settingsResponse = await fetch(`/api/v2/files?path=${encodeURIComponent(settingsPath)}`, {
+    const deckResponse = await fetch(`/api/v2/files?path=${encodeURIComponent(deckPath)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(deck.settings || {}),
+      body: JSON.stringify({
+        name: deck.name,
+        description: deck.description,
+        settings: deck.settings || {},
+      }),
     });
-    const settingsResult = await settingsResponse.json().catch(() => ({}));
-    if (!settingsResponse.ok) throw new Error(settingsResult.error || "Не удалось сохранить настройки колоды");
+    const deckResult = await deckResponse.json().catch(() => ({}));
+    if (!deckResponse.ok) throw new Error(deckResult.error || "Не удалось сохранить файл колоды");
   } catch (error) {
     await fetch(`/api/v2/subscriptions/${encodeURIComponent(deck.subscriptionName)}`, { method: "DELETE" }).catch(() => {});
     throw error;
@@ -224,15 +234,25 @@ async function loadDecks() {
     const response = await fetch("/api/v2/subscriptions?prefix=trainer:");
     if (!response.ok) throw new Error("Не удалось загрузить колоды");
     const result = await response.json();
-    const decks = (result.subscriptions || []).map((subscription) => {
+    const decks = await Promise.all((result.subscriptions || []).map(async (subscription) => {
       const slug = subscription.name.slice("trainer:".length);
+      let deckFile = {};
+      try {
+        const deckResponse = await fetch(`/api/v2/files?path=${encodeURIComponent(`/trainer/decks/${slug}/deck.json`)}`);
+        if (deckResponse.ok) deckFile = await deckResponse.json();
+      } catch {
+        deckFile = {};
+      }
       return {
-        name: slug,
-        description: `Подписка ${subscription.name}`,
+        name: deckFile.name || slug,
+        description: deckFile.description || `Подписка ${subscription.name}`,
         slug,
         subscriptionName: subscription.name,
       };
-    });
+    }));
+    await Promise.all(decks.map((deck, index) => TrainerSyncState.set(deck.slug, {
+      rootHash: result.subscriptions[index].rootHash || null,
+    }).catch(() => {})));
     renderDecks(decks);
   } catch {
     showToast("Не удалось загрузить список колод.");
@@ -277,7 +297,7 @@ async function submitDeck(event) {
   const settings = {
     order: String(formData.get("order") || "frequency"),
     showFirst: String(formData.get("showFirst") || "random"),
-    answerMode: String(formData.get("answerMode") || "en-for-ru"),
+    answerMode: String(formData.get("answerMode") || "front-for-back"),
   };
   if (!name) {
     showToast("Введите название колоды.");
@@ -285,12 +305,24 @@ async function submitDeck(event) {
   }
   const slug = makeSlug(name);
   const deck = { name, description, slug, subscriptionName: `trainer:${slug}`, settings };
-  const submitButton = form.querySelector("button[type=submit]");
+  const submitButton = form.querySelector(".form-actions .primary-button");
   deckCreationInProgress = true;
   submitButton.disabled = true;
   submitButton.textContent = "Создание…";
   try {
     await createDeck(deck);
+    try {
+      const manifestResponse = await fetch(`/api/v2/subscriptions/${encodeURIComponent(deck.subscriptionName)}/manifest`);
+      if (manifestResponse.ok) {
+        const manifest = await manifestResponse.json();
+        await TrainerSyncState.set(deck.slug, {
+          rootHash: manifest.rootHash || null,
+          eventCursor: manifest.eventCursor || 0,
+        });
+      }
+    } catch {
+      // Синхронизационное состояние можно получить при следующем запуске.
+    }
     const currentDecks = [...deckList.querySelectorAll(".deck-card")].map((card) => ({
       name: card.querySelector("h2").textContent,
       description: card.querySelector("p").textContent,
@@ -326,6 +358,18 @@ document.addEventListener("contextmenu", (event) => {
 
 async function deleteDeck(slug) {
   const subscriptionName = `trainer:${slug}`;
+  try {
+    const manifestResponse = await fetch(`/api/v2/subscriptions/${encodeURIComponent(subscriptionName)}/manifest`);
+    if (manifestResponse.ok) {
+      const manifest = await manifestResponse.json();
+      for (const file of manifest.files || []) {
+        if (!file.path) continue;
+        await fetch(`/api/v2/files?path=${encodeURIComponent(file.path)}`, { method: "DELETE" });
+      }
+    }
+  } catch {
+    // Подписка всё равно будет удалена ниже.
+  }
   const response = await fetch(`/api/v2/subscriptions/${encodeURIComponent(subscriptionName)}`, {
     method: "DELETE",
   });
@@ -352,6 +396,7 @@ contextMenu.addEventListener("click", async (event) => {
     if (!slug || !window.confirm(`Удалить колоду «${slug}»?`)) return;
     try {
       await deleteDeck(slug);
+      await TrainerSyncState.remove(slug).catch(() => {});
       await loadDecks();
       showToast("Колода удалена.");
     } catch (error) {
