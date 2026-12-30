@@ -33,8 +33,8 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
 });
 const K_MIN = 0.1;
 const K_MAX = 2;
-const B_INTERVAL_MINUTES = 10;
-const B_INTERVAL_MAX_MINUTES = 24 * 60;
+const B_MIN = 0.01;
+const B_MAX = 1_000_000;
 
 function normalizedLog(value, min, max) {
   return (Math.log(Math.max(min, Math.min(max, value))) - Math.log(min)) / (Math.log(max) - Math.log(min));
@@ -44,14 +44,18 @@ function valueFromNormalizedLog(value, min, max) {
   return Math.exp(Math.log(min) + Math.max(0, Math.min(1, value)) * (Math.log(max) - Math.log(min)));
 }
 
+function formatB(value) {
+  if (value < 1) return value.toPrecision(3);
+  if (value < 1000) return value.toFixed(1);
+  return Math.round(value).toLocaleString("ru-RU");
+}
+
 function curveBFromNormalized(value, k) {
-  const minutes = valueFromNormalizedLog(value, B_INTERVAL_MINUTES, B_INTERVAL_MAX_MINUTES);
-  return SRS.curveBForFirstInterval(minutes, k);
+  return valueFromNormalizedLog(value, B_MIN, B_MAX);
 }
 
 function normalizedFromCurveB(curveB, k) {
-  const minutes = (360 / (Math.max(1, curveB) / Math.exp(k) + 1)) * 24 * 60;
-  return normalizedLog(minutes, B_INTERVAL_MINUTES, B_INTERVAL_MAX_MINUTES);
+  return normalizedLog(curveB, B_MIN, B_MAX);
 }
 
 if ("serviceWorker" in navigator) {
@@ -116,14 +120,14 @@ function fillSettingsForm(settings) {
   document.querySelector("#settings-srs-enabled").checked = Boolean(value.srsEnabled);
   document.querySelector("#settings-train-k").checked = Boolean(value.enableKTraining);
   document.querySelector("#settings-k-value").textContent = Number(value.k).toFixed(3);
-  document.querySelector("#settings-b-value").textContent = Number(value.curveB).toFixed(0);
+  document.querySelector("#settings-b-value").textContent = formatB(Number(value.curveB));
 }
 
 function renderSrsChart() {
   if (!window.SRS) return;
   const settings = settingsFromForm();
   document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
-  document.querySelector("#settings-b-value").textContent = settings.curveB.toFixed(0);
+  document.querySelector("#settings-b-value").textContent = formatB(settings.curveB);
   const logK = Math.log(Math.max(0.1, settings.k));
   const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, { curveB: settings.curveB }));
   const width = 640;
