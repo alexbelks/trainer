@@ -38,6 +38,7 @@ let studyIndex = 0;
 let studyRevealed = false;
 let studyAudioKey = "";
 let studySettings = null;
+let studyQueueTimer = null;
 let visibleCards = [];
 let cardsHasMore = false;
 let cardsLoading = false;
@@ -73,7 +74,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=33").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=34").catch(() => {}));
 }
 
 function showModal() {
@@ -572,18 +573,19 @@ async function refreshStudyDueCards() {
     .filter(([, state]) => Number(state?.due) <= now)
     .map(([id]) => id);
   if (!dueIds.length) return;
-  const remaining = new Set(studyCards.slice(studyIndex + 1).map((card) => card.id));
-  const missingDueIds = dueIds.filter((id) => !remaining.has(id));
-  if (!missingDueIds.length) return;
   const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dueIds: missingDueIds, knownIds: Object.keys(studyStates), freshLimit: 1 }),
+    body: JSON.stringify({ dueIds, knownIds: Object.keys(studyStates), freshLimit: 1 }),
   });
   if (!response.ok) return;
   const result = await response.json().catch(() => ({}));
-  const additions = (result.cards || []).filter((card) => !remaining.has(card.id));
-  studyCards.push(...additions);
+  const dueSet = new Set(dueIds);
+  const dueCards = (result.cards || []).filter((card) => dueSet.has(card.id));
+  if (!dueCards.length) return;
+  const dueCardIds = new Set(dueCards.map((card) => card.id));
+  const remaining = studyCards.slice(studyIndex + 1).filter((card) => !dueCardIds.has(card.id));
+  studyCards.splice(studyIndex + 1, studyCards.length - studyIndex - 1, ...dueCards, ...remaining);
 }
 
 function renderStudyCard() {
@@ -660,12 +662,16 @@ async function openStudyWorkspace(slug, name) {
     renderStudyCard();
     attachStudyAudioButtons();
     maybePlayStudyAudio(studyCards[studyIndex], "front");
+    if (studyQueueTimer) clearInterval(studyQueueTimer);
+    studyQueueTimer = setInterval(() => { refreshStudyDueCards().catch(() => {}); }, 10000);
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
   }
 }
 
 function closeStudyWorkspace() {
+  if (studyQueueTimer) clearInterval(studyQueueTimer);
+  studyQueueTimer = null;
   studyWorkspace.hidden = true;
   deckList.hidden = false;
   document.querySelector(".topbar").hidden = false;
