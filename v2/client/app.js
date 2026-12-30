@@ -36,6 +36,7 @@ let studyCards = [];
 let studyStates = {};
 let studyIndex = 0;
 let studyRevealed = false;
+let studyAudioKey = "";
 let studySettings = null;
 let visibleCards = [];
 let cardsHasMore = false;
@@ -71,7 +72,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=27").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=29").catch(() => {}));
 }
 
 function showModal() {
@@ -363,6 +364,8 @@ function cardFormTemplate(index) {
         </select></label>
       </div>
       <label class="toggle-row"><input name="srsEnabled" type="checkbox" checked> Использовать интервальные повторения</label>
+      <label class="toggle-row"><input name="speakFront" type="checkbox"> Озвучивать лицевую сторону</label>
+      <label class="toggle-row"><input name="speakBack" type="checkbox"> Озвучивать обратную сторону</label>
       <div class="form-actions"><button class="secondary-button" type="button" data-cancel-card>Отмена</button><button class="primary-button" type="submit">Создать карточку</button></div>
     </form>`;
 }
@@ -455,6 +458,8 @@ function cardEditTemplate(card) {
       </select></label>
     </div>
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
+    <label class="toggle-row"><input name="speakFront" type="checkbox" ${card.speakFront === true ? "checked" : ""}> Озвучивать лицевую сторону</label>
+    <label class="toggle-row"><input name="speakBack" type="checkbox" ${card.speakBack === true ? "checked" : ""}> Озвучивать обратную сторону</label>
     <div class="form-actions"><button class="secondary-button" type="button" data-cancel-card-edit>Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
   </form>`;
 }
@@ -528,6 +533,34 @@ function buildStudyQueue(cards, states) {
   return [...due, ...fresh, ...future];
 }
 
+async function playStudyAudio(card, side) {
+  const audioField = side === "front" ? "audioFront" : "audioBack";
+  const sourceHashField = `${audioField}SourceHash`;
+  let audioPath = card[audioField];
+  if (!audioPath || !card[sourceHashField]) {
+    const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/cards/${encodeURIComponent(card.id)}/audio`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ side }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Не удалось создать озвучку");
+    audioPath = result.audioPath;
+    Object.assign(card, { [audioField]: audioPath, [sourceHashField]: result.card?.[sourceHashField] });
+  }
+  await new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`).play();
+}
+
+function maybePlayStudyAudio(card, side) {
+  if (!card) return;
+  const enabled = side === "front" ? card.speakFront === true : card.speakBack === true;
+  if (!enabled) return;
+  const key = `${card.id}:${side}`;
+  if (studyAudioKey === key) return;
+  studyAudioKey = key;
+  playStudyAudio(card, side).catch(() => {});
+}
+
 function renderStudyCard() {
   const card = studyCards[studyIndex];
   if (!card) {
@@ -538,6 +571,23 @@ function renderStudyCard() {
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
       <div class="study-grades">${[[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]].map(([quality, label]) => `<button type="button" data-study-quality="${quality}">${label}</button>`).join("")}</div>
     </div>`;
+}
+
+function attachStudyAudioButtons() {
+  const card = studyCards[studyIndex];
+  if (!card) return;
+  const frontLabel = studyCard.querySelector(".study-card-face .card-face-label");
+  const backLabel = studyCard.querySelector(".study-card-answer .card-face-label");
+  [[frontLabel, "front"], [backLabel, "back"]].forEach(([label, side]) => {
+    if (!label || label.querySelector(`[data-study-audio="${side}"]`)) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "audio-button study-audio-button";
+    button.dataset.studyAudio = side;
+    button.textContent = "🔊";
+    button.title = "Озвучить сторону";
+    label.append(button);
+  });
 }
 
 async function openStudyWorkspace(slug, name) {
@@ -570,7 +620,10 @@ async function openStudyWorkspace(slug, name) {
     studyCards = result.cards || [];
     studyIndex = 0;
     studyRevealed = false;
+    studyAudioKey = "";
     renderStudyCard();
+    attachStudyAudioButtons();
+    maybePlayStudyAudio(studyCards[studyIndex], "front");
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
   }
@@ -597,7 +650,10 @@ async function gradeStudyCard(quality) {
   await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
   studyIndex += 1;
   studyRevealed = false;
+  studyAudioKey = "";
   renderStudyCard();
+  attachStudyAudioButtons();
+  maybePlayStudyAudio(studyCards[studyIndex], "front");
 }
 
 function openCardContextMenu(cardId, x, y) {
@@ -722,6 +778,8 @@ async function saveNewCard(formElement) {
     showFirst: String(data.get("showFirst") || "random"),
     answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
+    speakFront: data.get("speakFront") === "on",
+    speakBack: data.get("speakBack") === "on",
   };
   const pendingImages = pendingPastedImages.get(formElement) || [];
   for (let index = 0; index < pendingImages.length; index += 1) {
@@ -993,11 +1051,11 @@ cardList.addEventListener("submit", async (event) => {
   if (imageMarkdown) back = `${back}${back ? "\n\n" : ""}${imageMarkdown}`;
   const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on" }),
+    body: JSON.stringify({ ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on", speakFront: data.get("speakFront") === "on", speakBack: data.get("speakBack") === "on" }),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
-  const updated = { ...current, ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on" };
+  const updated = { ...current, ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on", speakFront: data.get("speakFront") === "on", speakBack: data.get("speakBack") === "on" };
   if (updated.front !== current.front) delete updated.audioFront;
   if (updated.back !== current.back) delete updated.audioBack;
   visibleCards = visibleCards.map((item) => item.id === cardId ? updated : item);
@@ -1011,9 +1069,17 @@ cardList.addEventListener("click", async (event) => {
 });
 
 studyCard.addEventListener("click", async (event) => {
+  const audioButton = event.target.closest("[data-study-audio]");
+  if (audioButton) {
+    event.stopPropagation();
+    try { await playStudyAudio(studyCards[studyIndex], audioButton.dataset.studyAudio); } catch (error) { showToast(error.message); }
+    return;
+  }
   if (event.target.closest("[data-study-reveal]")) {
     studyRevealed = true;
     renderStudyCard();
+    attachStudyAudioButtons();
+    maybePlayStudyAudio(studyCards[studyIndex], "back");
     return;
   }
   const grade = event.target.closest("[data-study-quality]");
