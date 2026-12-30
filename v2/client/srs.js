@@ -117,10 +117,7 @@
     }
 
     if (rawQuality <= 1e-4) {
-      const predictedStrength = srsStrength(st.n, logK, pTarget, shiftC);
-      const predictedHalfLife = predictedStrength / Math.max(1e-6, st.d);
-      const predictedProbability = probabilityFromHalfLife(elapsedDays, predictedHalfLife);
-      const d = predictedProbability < Q_MIN ? 1 : st.d;
+      const d = 1;
       const n = 1;
       const strength = srsStrength(n, logK, pTarget, shiftC);
       const halfLife = strength / Math.max(1e-6, d);
