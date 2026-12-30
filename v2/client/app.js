@@ -14,8 +14,15 @@ const settingsForm = document.querySelector("#settings-form");
 const settingsDeckName = document.querySelector("#settings-deck-name");
 const settingsChart = document.querySelector("#settings-chart");
 const settingsIntervals = document.querySelector("#settings-intervals");
+const cardWorkspace = document.querySelector("#card-workspace");
+const cardList = document.querySelector("#card-list");
+const workspaceTitle = document.querySelector("#workspace-title");
+const backToDecks = document.querySelector("#back-to-decks");
 let contextDeck = null;
 let settingsDeckSlug = null;
+let currentDeckSlug = null;
+let currentDeckName = null;
+let activeInsertIndex = null;
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
   order: "frequency",
@@ -228,6 +235,121 @@ function renderDecks(decks) {
     </article>`).join("");
 }
 
+function cardPath(slug, id) {
+  return `/trainer/decks/${slug}/cards/${id}.json`;
+}
+
+async function loadCards(slug) {
+  const response = await fetch(`/api/v2/subscriptions/${encodeURIComponent(`trainer:${slug}`)}/manifest`);
+  if (!response.ok) throw new Error("Не удалось загрузить список карточек");
+  const manifest = await response.json();
+  const paths = (manifest.files || [])
+    .map((file) => file.path)
+    .filter((path) => path && path.startsWith(`/trainer/decks/${slug}/cards/`) && path.endsWith(".json"));
+  const cards = await Promise.all(paths.map(async (path) => {
+    const result = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
+    if (!result.ok) return null;
+    const card = await result.json();
+    return { ...card, id: card.id || path.split("/").pop().replace(/\.json$/, ""), path };
+  }));
+  return cards.filter(Boolean).sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+}
+
+function cardFormTemplate(index) {
+  return `
+    <form class="inline-card-form" data-card-form data-index="${index}">
+      <h3>Новая карточка</h3>
+      <label>Лицевая сторона<textarea name="front" required placeholder="Вопрос, слово или заголовок"></textarea></label>
+      <label>Обратная сторона<textarea name="back" required placeholder="Перевод, ответ или теория"></textarea></label>
+      <div class="settings-grid">
+        <label>Показывать сначала<select name="showFirst">
+          <option value="random">Случайную сторону</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
+        </select></label>
+        <label>Способ ответа<select name="answerMode">
+          <option value="front-for-back">Вводить ответ для обратной стороны</option><option value="back-for-front">Вводить ответ для лицевой стороны</option><option value="none">Без ввода ответа</option>
+        </select></label>
+      </div>
+      <label class="toggle-row"><input name="srsEnabled" type="checkbox" checked> Использовать интервальные повторения</label>
+      <div class="form-actions"><button class="secondary-button" type="button" data-cancel-card>Отмена</button><button class="primary-button" type="submit">Создать карточку</button></div>
+    </form>`;
+}
+
+function renderCards(cards) {
+  const parts = [];
+  if (!cards.length && activeInsertIndex === null) {
+    parts.push(`<div class="card-empty">В этой колоде пока нет карточек.<br><button class="secondary-button" type="button" data-insert-card="0">＋ Добавить первую</button></div>`);
+  } else {
+    for (let index = 0; index <= cards.length; index += 1) {
+      if (activeInsertIndex === index) parts.push(cardFormTemplate(index));
+      if (index === cards.length) break;
+      const card = cards[index];
+      parts.push(`<article class="card-item" data-card-id="${escapeHtml(card.id)}">
+        <div class="card-face" data-toggle-card><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
+        <div class="card-back" hidden><div class="card-face-label">Обратная сторона</div><p class="card-face-text">${escapeHtml(card.back || "")}</p>
+          <details class="card-settings"><summary>Настройки карточки</summary><p>Сначала: ${escapeHtml(card.showFirst || "настройки колоды")}; ответ: ${escapeHtml(card.answerMode || "настройки колоды")}</p></details>
+        </div></article>`);
+      parts.push(`<button class="insert-card" type="button" data-insert-card="${index + 1}" aria-label="Добавить карточку между карточками">＋</button>`);
+    }
+  }
+  cardList.innerHTML = parts.join("");
+}
+
+async function openCardWorkspace(slug, name) {
+  currentDeckSlug = slug;
+  currentDeckName = name || slug;
+  activeInsertIndex = null;
+  workspaceTitle.textContent = currentDeckName;
+  deckList.hidden = true;
+  document.querySelector(".topbar").hidden = true;
+  cardWorkspace.hidden = false;
+  cardList.innerHTML = `<div class="card-empty">Загрузка карточек…</div>`;
+  try {
+    renderCards(await loadCards(slug));
+  } catch (error) {
+    cardList.innerHTML = `<div class="card-empty">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function closeCardWorkspace() {
+  currentDeckSlug = null;
+  activeInsertIndex = null;
+  cardWorkspace.hidden = true;
+  deckList.hidden = false;
+  document.querySelector(".topbar").hidden = false;
+}
+
+async function saveNewCard(formElement) {
+  const data = new FormData(formElement);
+  const front = String(data.get("front") || "").trim();
+  const back = String(data.get("back") || "").trim();
+  if (!front || !back || !currentDeckSlug) return;
+  const id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const insertIndex = Number(formElement.dataset.index) || 0;
+  const existingCards = await loadCards(currentDeckSlug);
+  const card = {
+    id, front, back,
+    position: insertIndex,
+    showFirst: String(data.get("showFirst") || "random"),
+    answerMode: String(data.get("answerMode") || "front-for-back"),
+    srsEnabled: data.get("srsEnabled") === "on",
+  };
+  await Promise.all(existingCards.filter((item) => (Number(item.position) || 0) >= insertIndex).map((item) => {
+    const { path, ...payload } = item;
+    return fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, position: (Number(item.position) || 0) + 1 }),
+    });
+  }));
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(cardPath(currentDeckSlug, id))}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Не удалось создать карточку");
+  activeInsertIndex = null;
+  renderCards(await loadCards(currentDeckSlug));
+  showToast("Карточка создана.");
+}
+
 async function createDeck(deck) {
   const response = await fetch("/api/v2/subscriptions", {
     method: "POST",
@@ -315,6 +437,46 @@ settingsBackdrop.addEventListener("click", (event) => {
 });
 settingsForm.addEventListener("submit", saveSettings);
 settingsForm.addEventListener("input", renderSrsChart);
+backToDecks.addEventListener("click", closeCardWorkspace);
+
+deckList.addEventListener("click", (event) => {
+  if (event.target.closest(".menu-trigger")) return;
+  const card = event.target.closest(".deck-card");
+  if (card) openCardWorkspace(card.dataset.deck, card.querySelector("h2")?.textContent);
+});
+
+cardList.addEventListener("click", async (event) => {
+  const insertButton = event.target.closest("[data-insert-card]");
+  if (insertButton) {
+    activeInsertIndex = Number(insertButton.dataset.insertCard);
+    try { renderCards(await loadCards(currentDeckSlug)); } catch (error) { showToast(error.message); }
+    const inlineForm = cardList.querySelector("[data-card-form]");
+    inlineForm?.querySelector("textarea")?.focus();
+    return;
+  }
+  const face = event.target.closest("[data-toggle-card]");
+  if (face) {
+    const back = face.parentElement.querySelector(".card-back");
+    back.hidden = !back.hidden;
+    return;
+  }
+  if (event.target.closest("[data-cancel-card]")) {
+    activeInsertIndex = null;
+    renderCards(await loadCards(currentDeckSlug));
+    return;
+  }
+  if (event.target.closest("[data-edit-card]")) showToast("Редактирование карточек добавим следующим шагом.");
+  if (event.target.closest("[data-delete-card]")) showToast("Удаление карточек добавим следующим шагом.");
+});
+
+cardList.addEventListener("submit", async (event) => {
+  const cardForm = event.target.closest("[data-card-form]");
+  if (!cardForm) return;
+  event.preventDefault();
+  const button = cardForm.querySelector("button[type=submit]");
+  button.disabled = true;
+  try { await saveNewCard(cardForm); } catch (error) { showToast(error.message); button.disabled = false; }
+});
 
 let deckCreationInProgress = false;
 
