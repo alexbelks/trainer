@@ -109,11 +109,11 @@
               <label>Предел оценки 100%<input id="settings-q-ceil" name="qCeil100" type="number" min="0.5" max="0.99" step="0.005"></label>
               <label>Минимальный интервал, минут<input id="settings-min-interval" name="minIntervalMinutes" type="number" min="0.1" max="1440" step="0.1"></label>
               <label class="range-setting">k колоды <output id="settings-k-value">0.896</output><input id="settings-k" name="k" type="range" min="0" max="1" step="0.001"></label>
-              <label class="range-setting">B (логарифмическая шкала) <output id="settings-b-value">118688</output><input id="settings-b" name="curveB" type="range" min="0" max="1" step="0.001"></label>
+              <label class="range-setting">−c (смещение) <output id="settings-c-value">13.10</output><input id="settings-c" name="shiftC" type="range" min="0" max="20" step="0.01"></label>
             </div>
             <label class="toggle-row"><input id="settings-train-k" name="enableKTraining" type="checkbox"> Автоматически обучать k</label>
             <figure class="srs-chart">
-              <figcaption>S(n) и интервалы повторений при d = 1</figcaption>
+              <figcaption>S(n) = a / (1 + e<sup>−k(n + c)</sup>) · интервалы при d = 1</figcaption>
               <svg id="settings-chart" viewBox="0 0 640 220" role="img" aria-label="График S(n)"></svg>
               <div id="settings-intervals" class="srs-intervals"></div>
             </figure>

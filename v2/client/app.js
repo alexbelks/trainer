@@ -28,14 +28,14 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   batchSize: 20,
   qCeil100: 0.875,
   k: 0.895928,
-  curveB: 118687.789,
+  shiftC: -Math.log(118687.789) / 0.895928,
   minIntervalMinutes: 10,
   enableKTraining: true,
 });
 const K_MIN = 0.1;
 const K_MAX = 2;
-const B_MIN = 0.01;
-const B_MAX = 1_000_000;
+const C_SLIDER_MIN = 0;
+const C_SLIDER_MAX = 20;
 
 function normalizedLog(value, min, max) {
   return (Math.log(Math.max(min, Math.min(max, value))) - Math.log(min)) / (Math.log(max) - Math.log(min));
@@ -43,20 +43,6 @@ function normalizedLog(value, min, max) {
 
 function valueFromNormalizedLog(value, min, max) {
   return Math.exp(Math.log(min) + Math.max(0, Math.min(1, value)) * (Math.log(max) - Math.log(min)));
-}
-
-function formatB(value) {
-  if (value < 1) return value.toPrecision(3);
-  if (value < 1000) return value.toFixed(1);
-  return Math.round(value).toLocaleString("ru-RU");
-}
-
-function curveBFromNormalized(value, k) {
-  return valueFromNormalizedLog(value, B_MIN, B_MAX);
-}
-
-function normalizedFromCurveB(curveB, k) {
-  return normalizedLog(curveB, B_MIN, B_MAX);
 }
 
 if ("serviceWorker" in navigator) {
@@ -90,8 +76,8 @@ function settingsFromForm() {
   const data = new FormData(settingsForm);
   const kNormalized = Number(data.get("k"));
   const k = valueFromNormalizedLog(Number.isFinite(kNormalized) ? kNormalized : normalizedLog(DEFAULT_DECK_SETTINGS.k, K_MIN, K_MAX), K_MIN, K_MAX);
-  const bNormalized = Number(data.get("curveB"));
-  const curveB = curveBFromNormalized(Number.isFinite(bNormalized) ? bNormalized : normalizedFromCurveB(DEFAULT_DECK_SETTINGS.curveB, k), k);
+  const shiftSlider = Number(data.get("shiftC"));
+  const shiftC = -(Number.isFinite(shiftSlider) ? shiftSlider : -DEFAULT_DECK_SETTINGS.shiftC);
   return {
     order: String(data.get("order") || DEFAULT_DECK_SETTINGS.order),
     showFirst: String(data.get("showFirst") || DEFAULT_DECK_SETTINGS.showFirst),
@@ -103,7 +89,7 @@ function settingsFromForm() {
     batchSize: Number(data.get("batchSize")) || DEFAULT_DECK_SETTINGS.batchSize,
     qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
     k,
-    curveB,
+    shiftC,
     minIntervalMinutes: Number(data.get("minIntervalMinutes")) || DEFAULT_DECK_SETTINGS.minIntervalMinutes,
     enableKTraining: data.get("enableKTraining") === "on",
   };
@@ -118,21 +104,21 @@ function fillSettingsForm(settings) {
   })) document.querySelector(field).value = value[name];
   const kSlider = normalizedLog(value.k, K_MIN, K_MAX);
   document.querySelector("#settings-k").value = kSlider;
-  document.querySelector("#settings-b").value = normalizedFromCurveB(value.curveB, value.k);
+  document.querySelector("#settings-c").value = Math.max(C_SLIDER_MIN, Math.min(C_SLIDER_MAX, -Number(value.shiftC)));
   document.querySelector("#settings-srs-enabled").checked = Boolean(value.srsEnabled);
   document.querySelector("#settings-train-k").checked = Boolean(value.enableKTraining);
   document.querySelector("#settings-k-value").textContent = Number(value.k).toFixed(3);
-  document.querySelector("#settings-b-value").textContent = formatB(Number(value.curveB));
+  document.querySelector("#settings-c-value").textContent = (-Number(value.shiftC)).toFixed(2);
 }
 
 function renderSrsChart() {
   if (!window.SRS) return;
   const settings = settingsFromForm();
   document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
-  document.querySelector("#settings-b-value").textContent = formatB(settings.curveB);
+  document.querySelector("#settings-c-value").textContent = (-settings.shiftC).toFixed(2);
   const logK = Math.log(Math.max(0.1, settings.k));
   const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, {
-    curveB: settings.curveB,
+    shiftC: settings.shiftC,
     minIntervalMinutes: settings.minIntervalMinutes,
   }));
   const width = 640;
