@@ -106,6 +106,8 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .card-actions .danger { color: #b3261e; background: #fff0ef; }
 .insert-card { display: grid; place-items: center; min-height: 34px; border: 1px dashed #c9b9ee; border-radius: 12px; color: #6750a4; background: transparent; font-size: 1.4rem; opacity: .7; }
 .insert-card:hover { opacity: 1; background: #f5f0ff; }
+.load-more-cards { width: 100%; padding: 14px 18px; border: 1px solid #c9b9ee; border-radius: 12px; color: #5f469f; background: #f5f0ff; font-weight: 700; cursor: pointer; }
+.load-more-cards:hover { background: #ebe2ff; }
 .inline-card-form { padding: 18px; border: 2px solid #c9b9ee; border-radius: 18px; background: #fcfaff; }
 .inline-card-form h3 { margin: 0 0 12px; color: #513b87; }
 .inline-card-form textarea { min-height: 76px; }

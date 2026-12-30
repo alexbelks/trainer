@@ -741,6 +741,63 @@ function petCards(slug) {
   }).filter(Boolean).sort((left, right) => (Number(left.position) || 0) - (Number(right.position) || 0));
 }
 
+function deckCardsPage(slug, offset, limit) {
+  const prefix = `/trainer/decks/${slug}/cards/`;
+  const rows = database.prepare("SELECT path FROM files WHERE path LIKE ? ORDER BY path").all(`${prefix}%`);
+  const cards = rows.map((row) => {
+    if (!row.path.endsWith(".json") || row.path.slice(prefix.length).includes("/")) return null;
+    const card = readJsonFile(row.path);
+    if (!card) return null;
+    return { ...card, id: card.id || row.path.slice(prefix.length, -5), path: row.path };
+  }).filter(Boolean).sort((a, b) => {
+    const position = Number(a.position) - Number(b.position);
+    return Number.isFinite(position) && position !== 0 ? position : a.path.localeCompare(b.path);
+  });
+  return {
+    total: cards.length,
+    offset,
+    limit,
+    hasMore: offset + limit < cards.length,
+    cards: cards.slice(offset, offset + limit),
+  };
+}
+
+function petApiDocumentation() {
+  return {
+    api: "trainer-pet-api",
+    version: 1,
+    authentication: "Authorization: Bearer <TRAINER_PET_API_TOKEN>",
+    proposals: {
+      mutatingRequests: "POST, PATCH and DELETE create pending proposals and do not change data immediately",
+      list: "GET /api/v2/proposals",
+      approve: "POST /api/v2/proposals/{id}/approve",
+      reject: "POST /api/v2/proposals/{id}/reject",
+    },
+    endpoints: [
+      { method: "GET", path: "/api/pet/v1/health", purpose: "check API" },
+      { method: "GET", path: "/api/pet/v1/decks", purpose: "list decks" },
+      { method: "POST", path: "/api/pet/v1/decks", purpose: "create deck proposal", body: { slug: "angl", name: "English", description: "", settings: {} } },
+      { method: "GET", path: "/api/pet/v1/decks/{slug}", purpose: "get deck" },
+      { method: "PATCH", path: "/api/pet/v1/decks/{slug}", purpose: "update deck and settings" },
+      { method: "DELETE", path: "/api/pet/v1/decks/{slug}", purpose: "delete deck" },
+      { method: "GET", path: "/api/pet/v1/decks/{slug}/cards", purpose: "list all cards" },
+      { method: "GET", path: "/api/pet/v1/decks/{slug}/cards/search?q=word&field=all&limit=20&offset=0", purpose: "server-side search; returns only matches" },
+      { method: "POST", path: "/api/pet/v1/decks/{slug}/cards", purpose: "create card proposal", body: { id: "optional-id", front: "word", back: "translation", position: 12.5 } },
+      { method: "GET", path: "/api/pet/v1/decks/{slug}/cards/{id}", purpose: "get one card" },
+      { method: "PATCH", path: "/api/pet/v1/decks/{slug}/cards/{id}", purpose: "update complete card" },
+      { method: "DELETE", path: "/api/pet/v1/decks/{slug}/cards/{id}", purpose: "delete card" },
+      { method: "PATCH", path: "/api/pet/v1/decks/{slug}/cards/{id}/settings", purpose: "update card settings" },
+      { method: "POST", path: "/api/pet/v1/decks/{slug}/cards/reorder", purpose: "replace complete order", body: { orderedIds: ["id-1", "id-2"] } },
+    ],
+    rules: [
+      "Search before creating when a duplicate is possible.",
+      "Use the returned card id and position; positions may be fractional.",
+      "reorder_cards.orderedIds must contain every card id exactly once.",
+      "Approve a pending proposal only after the user confirms it.",
+    ],
+  };
+}
+
 function petNotFound(response, message) {
   sendJson(response, 404, { error: message });
 }
@@ -875,6 +932,10 @@ async function createPetDeck(payload, response) {
 
 async function handlePetApi(request, response, url) {
   const parts = url.pathname.split("/").filter(Boolean).slice(3); // api / pet / v1
+  if (request.method === "GET" && parts.length === 1 && parts[0] === "docs") {
+    sendJson(response, 200, petApiDocumentation());
+    return;
+  }
   if (request.method === "GET" && parts.length === 1 && parts[0] === "health") {
     sendJson(response, 200, { ok: true, service: "trainer-pet-api", version: 1 });
     return;
@@ -1174,6 +1235,16 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && url.pathname === "/api/v2/health") {
       sendJson(response, 200, { ok: true, service: "trainer-v2" });
+      return;
+    }
+    const cardsPageMatch = url.pathname.match(/^\/api\/v2\/decks\/([A-Za-z0-9][A-Za-z0-9_-]{0,80})\/cards$/);
+    if (cardsPageMatch && request.method === "GET") {
+      const slug = cardsPageMatch[1];
+      const requestedLimit = Number(url.searchParams.get("limit") || 50);
+      const requestedOffset = Number(url.searchParams.get("offset") || 0);
+      const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 100) : 50;
+      const offset = Number.isInteger(requestedOffset) ? Math.max(requestedOffset, 0) : 0;
+      sendJson(response, 200, { slug, ...deckCardsPage(slug, offset, limit) });
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/v2/files/hash") {

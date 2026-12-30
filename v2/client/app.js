@@ -37,6 +37,9 @@ let studyStates = {};
 let studyIndex = 0;
 let studyRevealed = false;
 let studySettings = null;
+let visibleCards = [];
+let cardsHasMore = false;
+let cardsLoading = false;
 const pendingPastedImages = new WeakMap();
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
@@ -68,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=21").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=22").catch(() => {}));
 }
 
 function showModal() {
@@ -339,6 +342,12 @@ async function loadCards(slug) {
   return cards.filter(Boolean).sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
 }
 
+async function loadCardsPage(slug, offset = 0, limit = 50) {
+  const response = await fetch(`/api/v2/decks/${encodeURIComponent(slug)}/cards?offset=${offset}&limit=${limit}`);
+  if (!response.ok) throw new Error("Не удалось загрузить страницу карточек");
+  return response.json();
+}
+
 function cardFormTemplate(index) {
   return `
     <form class="inline-card-form" data-card-form data-index="${index}">
@@ -358,7 +367,11 @@ function cardFormTemplate(index) {
     </form>`;
 }
 
-function renderCards(cards) {
+function renderCards(cards, pageMeta = null) {
+  if (!pageMeta) {
+    visibleCards = cards;
+    cardsHasMore = false;
+  }
   const parts = [];
   if (activeInsertIndex === null) parts.push(`<button class="insert-card insert-card-top" type="button" data-insert-card="0" aria-label="Добавить карточку перед первой">＋</button>`);
   if (!cards.length && activeInsertIndex === null) {
@@ -375,6 +388,9 @@ function renderCards(cards) {
         </div></article>`);
       parts.push(`<button class="insert-card" type="button" data-insert-card="${index + 1}" aria-label="Добавить карточку между карточками">＋</button>`);
     }
+  }
+  if (pageMeta?.hasMore) {
+    parts.push(`<button class="load-more-cards" type="button" data-load-more-cards>Загрузить ещё карточки</button>`);
   }
   cardList.innerHTML = parts.join("");
 }
@@ -431,7 +447,10 @@ async function openCardWorkspace(slug, name) {
   cardWorkspace.hidden = false;
   cardList.innerHTML = `<div class="card-empty">Загрузка карточек…</div>`;
   try {
-    renderCards(await loadCards(slug));
+    const page = await loadCardsPage(slug);
+    visibleCards = page.cards || [];
+    cardsHasMore = Boolean(page.hasMore);
+    renderCards(visibleCards, { hasMore: cardsHasMore });
   } catch (error) {
     cardList.innerHTML = `<div class="card-empty">${escapeHtml(error.message)}</div>`;
   }
@@ -814,6 +833,26 @@ deckList.addEventListener("click", (event) => {
 });
 
 cardList.addEventListener("click", async (event) => {
+  const loadMoreButton = event.target.closest("[data-load-more-cards]");
+  if (loadMoreButton) {
+    if (cardsLoading || !cardsHasMore) return;
+    cardsLoading = true;
+    loadMoreButton.disabled = true;
+    loadMoreButton.textContent = "Загрузка…";
+    try {
+      const page = await loadCardsPage(currentDeckSlug, visibleCards.length, 50);
+      visibleCards = visibleCards.concat(page.cards || []);
+      cardsHasMore = Boolean(page.hasMore);
+      renderCards(visibleCards, { hasMore: cardsHasMore });
+    } catch (error) {
+      loadMoreButton.disabled = false;
+      loadMoreButton.textContent = "Загрузить ещё карточки";
+      showToast(error.message);
+    } finally {
+      cardsLoading = false;
+    }
+    return;
+  }
   const menuTrigger = event.target.closest(".card-menu-trigger");
   if (menuTrigger) {
     const item = menuTrigger.closest(".card-item");
