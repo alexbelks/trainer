@@ -31,6 +31,28 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   curveB: 118687.789,
   enableKTraining: true,
 });
+const K_MIN = 0.1;
+const K_MAX = 2;
+const B_INTERVAL_MINUTES = 10;
+const B_INTERVAL_MAX_MINUTES = 24 * 60;
+
+function normalizedLog(value, min, max) {
+  return (Math.log(Math.max(min, Math.min(max, value))) - Math.log(min)) / (Math.log(max) - Math.log(min));
+}
+
+function valueFromNormalizedLog(value, min, max) {
+  return Math.exp(Math.log(min) + Math.max(0, Math.min(1, value)) * (Math.log(max) - Math.log(min)));
+}
+
+function curveBFromNormalized(value, k) {
+  const minutes = valueFromNormalizedLog(value, B_INTERVAL_MINUTES, B_INTERVAL_MAX_MINUTES);
+  return SRS.curveBForFirstInterval(minutes, k);
+}
+
+function normalizedFromCurveB(curveB, k) {
+  const minutes = (360 / (Math.max(1, curveB) / Math.exp(k) + 1)) * 24 * 60;
+  return normalizedLog(minutes, B_INTERVAL_MINUTES, B_INTERVAL_MAX_MINUTES);
+}
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
@@ -61,6 +83,10 @@ function formatInterval(days) {
 
 function settingsFromForm() {
   const data = new FormData(settingsForm);
+  const kNormalized = Number(data.get("k"));
+  const k = valueFromNormalizedLog(Number.isFinite(kNormalized) ? kNormalized : normalizedLog(DEFAULT_DECK_SETTINGS.k, K_MIN, K_MAX), K_MIN, K_MAX);
+  const bNormalized = Number(data.get("curveB"));
+  const curveB = curveBFromNormalized(Number.isFinite(bNormalized) ? bNormalized : normalizedFromCurveB(DEFAULT_DECK_SETTINGS.curveB, k), k);
   return {
     order: String(data.get("order") || DEFAULT_DECK_SETTINGS.order),
     showFirst: String(data.get("showFirst") || DEFAULT_DECK_SETTINGS.showFirst),
@@ -71,8 +97,8 @@ function settingsFromForm() {
     lrLogK: Number(data.get("lrLogK")) || DEFAULT_DECK_SETTINGS.lrLogK,
     batchSize: Number(data.get("batchSize")) || DEFAULT_DECK_SETTINGS.batchSize,
     qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
-    k: Number(data.get("k")) || DEFAULT_DECK_SETTINGS.k,
-    curveB: Number(data.get("curveB")) || DEFAULT_DECK_SETTINGS.curveB,
+    k,
+    curveB,
     enableKTraining: data.get("enableKTraining") === "on",
   };
 }
@@ -82,17 +108,22 @@ function fillSettingsForm(settings) {
   for (const [name, field] of Object.entries({
     order: "#settings-order", showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
-    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", k: "#settings-k", curveB: "#settings-b",
+    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil",
   })) document.querySelector(field).value = value[name];
+  const kSlider = normalizedLog(value.k, K_MIN, K_MAX);
+  document.querySelector("#settings-k").value = kSlider;
+  document.querySelector("#settings-b").value = normalizedFromCurveB(value.curveB, value.k);
   document.querySelector("#settings-srs-enabled").checked = Boolean(value.srsEnabled);
   document.querySelector("#settings-train-k").checked = Boolean(value.enableKTraining);
   document.querySelector("#settings-k-value").textContent = Number(value.k).toFixed(3);
+  document.querySelector("#settings-b-value").textContent = Number(value.curveB).toFixed(0);
 }
 
 function renderSrsChart() {
   if (!window.SRS) return;
   const settings = settingsFromForm();
   document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
+  document.querySelector("#settings-b-value").textContent = settings.curveB.toFixed(0);
   const logK = Math.log(Math.max(0.1, settings.k));
   const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, { curveB: settings.curveB }));
   const width = 640;
