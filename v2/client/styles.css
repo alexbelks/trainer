@@ -125,6 +125,8 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .study-card-answer[hidden] { display: none; }
 .study-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 22px; }
 .study-grades button { min-height: 58px; border: 0; border-radius: 12px; color: #fff; font-weight: 750; }
+.study-grades button span, .study-grades button small { display: block; }
+.study-grades button small { margin-top: 4px; font-size: 0.82rem; font-weight: 500; opacity: 0.9; }
 .study-grades button:nth-child(1) { background: #b3261e; }
 .study-grades button:nth-child(2) { background: #b26a00; }
 .study-grades button:nth-child(3) { background: #47723d; }

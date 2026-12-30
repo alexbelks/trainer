@@ -73,7 +73,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=31").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=32").catch(() => {}));
 }
 
 function showModal() {
@@ -592,9 +592,20 @@ function renderStudyCard() {
     studyCard.innerHTML = `<div class="study-empty">На сегодня карточек нет.</div>`;
     return;
   }
+  const gradeOptions = [[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]];
+  const intervalFor = (quality) => {
+    const now = Date.now();
+    const settings = studySettings || DEFAULT_DECK_SETTINGS;
+    const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
+    const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
+      shiftC: settings.shiftC,
+      minIntervalMinutes: settings.minIntervalMinutes,
+    });
+    return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
+  };
   studyCard.innerHTML = `<div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
-      <div class="study-grades">${[[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]].map(([quality, label]) => `<button type="button" data-study-quality="${quality}">${label}</button>`).join("")}</div>
+      <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
     </div>`;
 }
 
