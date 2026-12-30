@@ -7,7 +7,29 @@ const form = document.querySelector("#deck-form");
 const contextMenu = document.querySelector("#context-menu");
 const toast = document.querySelector("#toast");
 const deckList = document.querySelector("#deck-list");
+const settingsBackdrop = document.querySelector("#settings-backdrop");
+const closeSettingsButton = document.querySelector("#close-settings-button");
+const cancelSettingsButton = document.querySelector("#cancel-settings-button");
+const settingsForm = document.querySelector("#settings-form");
+const settingsDeckName = document.querySelector("#settings-deck-name");
+const settingsChart = document.querySelector("#settings-chart");
+const settingsIntervals = document.querySelector("#settings-intervals");
 let contextDeck = null;
+let settingsDeckSlug = null;
+
+const DEFAULT_DECK_SETTINGS = Object.freeze({
+  order: "frequency",
+  showFirst: "random",
+  answerMode: "en-for-ru",
+  srsEnabled: true,
+  pTarget: 0.75,
+  lambdaStat: 0.15,
+  lrLogK: 0.05,
+  batchSize: 20,
+  qCeil100: 0.875,
+  k: 0.895928,
+  enableKTraining: true,
+});
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
@@ -27,6 +49,103 @@ function showToast(message) {
   toast.textContent = message;
   toast.classList.add("visible");
   window.setTimeout(() => toast.classList.remove("visible"), 2200);
+}
+
+function formatInterval(days) {
+  if (days < 1 / 24) return `${Math.max(1, Math.round(days * 24 * 60))} мин`;
+  if (days < 1) return `${Math.round(days * 24)} ч`;
+  if (days < 30) return `${Math.round(days)} дн`;
+  return `${(days / 30).toFixed(1)} мес`;
+}
+
+function settingsFromForm() {
+  const data = new FormData(settingsForm);
+  return {
+    order: String(data.get("order") || DEFAULT_DECK_SETTINGS.order),
+    showFirst: String(data.get("showFirst") || DEFAULT_DECK_SETTINGS.showFirst),
+    answerMode: String(data.get("answerMode") || DEFAULT_DECK_SETTINGS.answerMode),
+    srsEnabled: data.get("srsEnabled") === "on",
+    pTarget: Number(data.get("pTarget")) || DEFAULT_DECK_SETTINGS.pTarget,
+    lambdaStat: Number(data.get("lambdaStat")) || DEFAULT_DECK_SETTINGS.lambdaStat,
+    lrLogK: Number(data.get("lrLogK")) || DEFAULT_DECK_SETTINGS.lrLogK,
+    batchSize: Number(data.get("batchSize")) || DEFAULT_DECK_SETTINGS.batchSize,
+    qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
+    k: Number(data.get("k")) || DEFAULT_DECK_SETTINGS.k,
+    enableKTraining: data.get("enableKTraining") === "on",
+  };
+}
+
+function fillSettingsForm(settings) {
+  const value = { ...DEFAULT_DECK_SETTINGS, ...(settings || {}) };
+  for (const [name, field] of Object.entries({
+    order: "#settings-order", showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
+    pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
+    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", k: "#settings-k",
+  })) document.querySelector(field).value = value[name];
+  document.querySelector("#settings-srs-enabled").checked = Boolean(value.srsEnabled);
+  document.querySelector("#settings-train-k").checked = Boolean(value.enableKTraining);
+}
+
+function renderSrsChart() {
+  if (!window.SRS) return;
+  const settings = settingsFromForm();
+  const logK = Math.log(Math.max(0.1, settings.k));
+  const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget));
+  const width = 640;
+  const height = 220;
+  const padding = 28;
+  const max = Math.max(...values, 1);
+  const points = values.map((value, index) => {
+    const x = padding + (index / (values.length - 1)) * (width - padding * 2);
+    const y = height - padding - (value / max) * (height - padding * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  settingsChart.innerHTML = `<line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#c9c1d9"/><polyline points="${points}" fill="none" stroke="#6750a4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  settingsIntervals.innerHTML = values.map((value, index) => `<div class="srs-interval"><span>${index + 1}-е</span><strong>${formatInterval(value)}</strong></div>`).join("");
+}
+
+async function openSettings(slug) {
+  settingsDeckSlug = slug;
+  settingsDeckName.textContent = `Колода: ${slug}`;
+  let settings = {};
+  try {
+    const path = `/trainer/decks/${slug}/settings.json`;
+    const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
+    if (response.ok) settings = await response.json();
+  } catch {
+    settings = {};
+  }
+  fillSettingsForm(settings);
+  renderSrsChart();
+  settingsBackdrop.hidden = false;
+}
+
+function closeSettings() {
+  settingsBackdrop.hidden = true;
+  settingsDeckSlug = null;
+}
+
+async function saveSettings(event) {
+  event.preventDefault();
+  if (!settingsDeckSlug) return;
+  const button = settingsForm.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const path = `/trainer/decks/${settingsDeckSlug}/settings.json`;
+    const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settingsFromForm()),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Не удалось сохранить настройки");
+    closeSettings();
+    showToast("Настройки сохранены.");
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 const CYRILLIC = {
@@ -84,6 +203,19 @@ async function createDeck(deck) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось создать колоду");
+  const settingsPath = `/trainer/decks/${deck.slug}/settings.json`;
+  try {
+    const settingsResponse = await fetch(`/api/v2/files?path=${encodeURIComponent(settingsPath)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(deck.settings || {}),
+    });
+    const settingsResult = await settingsResponse.json().catch(() => ({}));
+    if (!settingsResponse.ok) throw new Error(settingsResult.error || "Не удалось сохранить настройки колоды");
+  } catch (error) {
+    await fetch(`/api/v2/subscriptions/${encodeURIComponent(deck.subscriptionName)}`, { method: "DELETE" }).catch(() => {});
+    throw error;
+  }
   return result;
 }
 
@@ -126,6 +258,13 @@ cancelButton.addEventListener("click", hideModal);
 backdrop.addEventListener("click", (event) => {
   if (event.target === backdrop) hideModal();
 });
+closeSettingsButton.addEventListener("click", closeSettings);
+cancelSettingsButton.addEventListener("click", closeSettings);
+settingsBackdrop.addEventListener("click", (event) => {
+  if (event.target === settingsBackdrop) closeSettings();
+});
+settingsForm.addEventListener("submit", saveSettings);
+settingsForm.addEventListener("input", renderSrsChart);
 
 let deckCreationInProgress = false;
 
@@ -135,12 +274,17 @@ async function submitDeck(event) {
   const formData = new FormData(form);
   const name = String(formData.get("name") || "").trim();
   const description = String(formData.get("description") || "").trim();
+  const settings = {
+    order: String(formData.get("order") || "frequency"),
+    showFirst: String(formData.get("showFirst") || "random"),
+    answerMode: String(formData.get("answerMode") || "en-for-ru"),
+  };
   if (!name) {
     showToast("Введите название колоды.");
     return;
   }
   const slug = makeSlug(name);
-  const deck = { name, description, slug, subscriptionName: `trainer:${slug}` };
+  const deck = { name, description, slug, subscriptionName: `trainer:${slug}`, settings };
   const submitButton = form.querySelector("button[type=submit]");
   deckCreationInProgress = true;
   submitButton.disabled = true;
@@ -166,8 +310,12 @@ async function submitDeck(event) {
 }
 
 // Прямой клик нужен и на мобильных браузерах; защита не допускает двойной запрос.
-form.addEventListener("submit", submitDeck);
-form.querySelector("button[type=submit]").addEventListener("click", submitDeck);
+const submitButton = form.querySelector("button[type=submit]");
+submitButton.type = "button";
+submitButton.addEventListener("click", submitDeck);
+form.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.tagName !== "TEXTAREA") submitDeck(event);
+});
 
 document.addEventListener("contextmenu", (event) => {
   const card = event.target.closest(".deck-card");
@@ -209,6 +357,12 @@ contextMenu.addEventListener("click", async (event) => {
     } catch (error) {
       showToast(error.message);
     }
+    return;
+  }
+  if (action === "settings") {
+    const slug = contextDeck;
+    closeContextMenu();
+    if (slug) openSettings(slug);
     return;
   }
   const labels = { study: "Обучение подключим позже.", edit: "Редактирование подключим позже.", delete: "Удаление подключим позже." };

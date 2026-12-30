@@ -1,5 +1,5 @@
-const CACHE = "trainer-v2-shell-3";
-const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "trainer-v2-shell-4";
+const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./srs.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
@@ -29,7 +29,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   const url = new URL(event.request.url);
-  if (url.pathname.endsWith("/app.js") || url.pathname.endsWith("/styles.css") || url.pathname.endsWith("/manifest.webmanifest")) {
+  if (url.pathname.endsWith("/app.js") || url.pathname.endsWith("/srs.js") || url.pathname.endsWith("/styles.css") || url.pathname.endsWith("/manifest.webmanifest")) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
