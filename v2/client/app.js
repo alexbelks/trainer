@@ -33,7 +33,7 @@ let studyCards = [];
 let studyStates = {};
 let studyIndex = 0;
 let studyRevealed = false;
-let studySettings = DEFAULT_DECK_SETTINGS;
+let studySettings = null;
 const pendingPastedImages = new WeakMap();
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
@@ -54,6 +54,7 @@ const K_MIN = 0.1;
 const K_MAX = 2;
 const C_SLIDER_MIN = 0;
 const C_SLIDER_MAX = 20;
+studySettings = DEFAULT_DECK_SETTINGS;
 
 function normalizedLog(value, min, max) {
   return (Math.log(Math.max(min, Math.min(max, value))) - Math.log(min)) / (Math.log(max) - Math.log(min));
@@ -64,7 +65,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=17").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=18").catch(() => {}));
 }
 
 function showModal() {
