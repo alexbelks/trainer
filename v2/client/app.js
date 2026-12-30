@@ -127,8 +127,11 @@ backdrop.addEventListener("click", (event) => {
   if (event.target === backdrop) hideModal();
 });
 
-form.addEventListener("submit", async (event) => {
+let deckCreationInProgress = false;
+
+async function submitDeck(event) {
   event.preventDefault();
+  if (deckCreationInProgress) return;
   const formData = new FormData(form);
   const name = String(formData.get("name") || "").trim();
   const description = String(formData.get("description") || "").trim();
@@ -139,6 +142,7 @@ form.addEventListener("submit", async (event) => {
   const slug = makeSlug(name);
   const deck = { name, description, slug, subscriptionName: `trainer:${slug}` };
   const submitButton = form.querySelector("button[type=submit]");
+  deckCreationInProgress = true;
   submitButton.disabled = true;
   submitButton.textContent = "Создание…";
   try {
@@ -155,10 +159,15 @@ form.addEventListener("submit", async (event) => {
   } catch (error) {
     showToast(error.message);
   } finally {
+    deckCreationInProgress = false;
     submitButton.disabled = false;
     submitButton.textContent = "Создать";
   }
-});
+}
+
+// Прямой клик нужен и на мобильных браузерах; защита не допускает двойной запрос.
+form.addEventListener("submit", submitDeck);
+form.querySelector("button[type=submit]").addEventListener("click", submitDeck);
 
 document.addEventListener("contextmenu", (event) => {
   const card = event.target.closest(".deck-card");
@@ -166,6 +175,15 @@ document.addEventListener("contextmenu", (event) => {
   event.preventDefault();
   openContextMenu(card.dataset.deck, event.clientX, event.clientY);
 });
+
+async function deleteDeck(slug) {
+  const subscriptionName = `trainer:${slug}`;
+  const response = await fetch(`/api/v2/subscriptions/${encodeURIComponent(subscriptionName)}`, {
+    method: "DELETE",
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Не удалось удалить колоду");
+}
 
 document.addEventListener("click", (event) => {
   const trigger = event.target.closest(".menu-trigger");
@@ -177,9 +195,22 @@ document.addEventListener("click", (event) => {
   if (!event.target.closest(".context-menu")) closeContextMenu();
 });
 
-contextMenu.addEventListener("click", (event) => {
+contextMenu.addEventListener("click", async (event) => {
   const action = event.target.closest("button")?.dataset.action;
   if (!action) return;
+  if (action === "delete") {
+    const slug = contextDeck;
+    closeContextMenu();
+    if (!slug || !window.confirm(`Удалить колоду «${slug}»?`)) return;
+    try {
+      await deleteDeck(slug);
+      await loadDecks();
+      showToast("Колода удалена.");
+    } catch (error) {
+      showToast(error.message);
+    }
+    return;
+  }
   const labels = { study: "Обучение подключим позже.", edit: "Редактирование подключим позже.", delete: "Удаление подключим позже." };
   showToast(labels[action]);
   closeContextMenu();
