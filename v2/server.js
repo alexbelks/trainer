@@ -76,6 +76,18 @@ database.exec(`
   );
   CREATE INDEX IF NOT EXISTS events_subscription_idx
     ON events(subscription_id, id);
+
+  CREATE TABLE IF NOT EXISTS pet_proposals (
+    id TEXT PRIMARY KEY,
+    operation_json TEXT NOT NULL,
+    preview_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'failed')),
+    created_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS pet_proposals_status_idx
+    ON pet_proposals(status, created_at);
 `);
 
 function now() {
@@ -733,6 +745,98 @@ function petNotFound(response, message) {
   sendJson(response, 404, { error: message });
 }
 
+function isApplyingPetProposal(request) {
+  return request.headers?.["x-pet-apply"] === "1";
+}
+
+function createPetProposal(operation, preview, response) {
+  const id = `proposal_${crypto.randomUUID()}`;
+  const timestamp = now();
+  database.prepare(`
+    INSERT INTO pet_proposals(id, operation_json, preview_json, status, created_at)
+    VALUES (?, ?, ?, 'pending', ?)
+  `).run(id, JSON.stringify(operation), JSON.stringify(preview), timestamp);
+  sendJson(response, 202, {
+    ok: true,
+    proposalId: id,
+    status: "pending",
+    preview,
+    message: "Изменение сохранено как предложение и ждёт подтверждения",
+  });
+}
+
+function proposalView(row) {
+  return {
+    id: row.id,
+    status: row.status,
+    preview: JSON.parse(row.preview_json),
+    createdAt: row.created_at,
+    ...(row.reviewed_at ? { reviewedAt: row.reviewed_at } : {}),
+    ...(row.error ? { error: row.error } : {}),
+  };
+}
+
+function listPetProposals(response) {
+  const rows = database.prepare(`
+    SELECT id, preview_json, status, created_at, reviewed_at, error
+    FROM pet_proposals ORDER BY created_at DESC LIMIT 200
+  `).all();
+  sendJson(response, 200, { proposals: rows.map(proposalView) });
+}
+
+async function applyPetProposal(id, response) {
+  const row = database.prepare("SELECT * FROM pet_proposals WHERE id = ?").get(id);
+  if (!row) {
+    sendJson(response, 404, { error: "Proposal not found" });
+    return;
+  }
+  if (row.status !== "pending") {
+    sendJson(response, 409, { error: `Proposal is already ${row.status}`, proposal: proposalView(row) });
+    return;
+  }
+  const operation = JSON.parse(row.operation_json);
+  const body = operation.body === undefined ? "" : JSON.stringify(operation.body);
+  const internalRequest = {
+    method: operation.method,
+    headers: { "x-pet-apply": "1" },
+    async *[Symbol.asyncIterator]() {
+      if (body) yield Buffer.from(body, "utf8");
+    },
+  };
+  let statusCode = 500;
+  let responseBody = "";
+  const internalResponse = {
+    writeHead(status) { statusCode = status; },
+    end(value) { responseBody = value ? value.toString() : ""; },
+  };
+  try {
+    await handlePetApi(internalRequest, internalResponse, new URL(`http://localhost${operation.path}`));
+    if (statusCode < 200 || statusCode >= 300) {
+      throw new Error(responseBody || `Pet API returned ${statusCode}`);
+    }
+    database.prepare("UPDATE pet_proposals SET status = 'approved', reviewed_at = ? WHERE id = ?").run(now(), id);
+    sendJson(response, 200, { ok: true, proposalId: id, status: "approved", result: responseBody ? JSON.parse(responseBody) : null });
+  } catch (error) {
+    database.prepare("UPDATE pet_proposals SET status = 'failed', reviewed_at = ?, error = ? WHERE id = ?")
+      .run(now(), error.message, id);
+    sendJson(response, 500, { error: error.message, proposalId: id, status: "failed" });
+  }
+}
+
+function rejectPetProposal(id, response) {
+  const row = database.prepare("SELECT * FROM pet_proposals WHERE id = ?").get(id);
+  if (!row) {
+    sendJson(response, 404, { error: "Proposal not found" });
+    return;
+  }
+  if (row.status !== "pending") {
+    sendJson(response, 409, { error: `Proposal is already ${row.status}`, proposal: proposalView(row) });
+    return;
+  }
+  database.prepare("UPDATE pet_proposals SET status = 'rejected', reviewed_at = ? WHERE id = ?").run(now(), id);
+  sendJson(response, 200, { ok: true, proposalId: id, status: "rejected" });
+}
+
 async function createPetDeck(payload, response) {
   const slug = petSlug(payload?.slug);
   const name = typeof payload?.name === "string" ? payload.name.trim() : "";
@@ -786,7 +890,16 @@ async function handlePetApi(request, response, url) {
     return;
   }
   if (parts.length === 1 && parts[0] === "decks" && request.method === "POST") {
-    await createPetDeck(await readJsonBody(request), response);
+    const payload = await readJsonBody(request);
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "POST", path: url.pathname, body: payload },
+        { action: "create_deck", slug: payload?.slug, name: payload?.name, changes: payload },
+        response,
+      );
+      return;
+    }
+    await createPetDeck(payload, response);
     return;
   }
   if (parts[0] !== "decks" || !parts[1]) {
@@ -805,6 +918,14 @@ async function handlePetApi(request, response, url) {
   }
   if (parts.length === 2 && request.method === "PATCH") {
     const payload = await readJsonBody(request);
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "PATCH", path: url.pathname, body: payload },
+        { action: "update_deck", slug, changes: payload },
+        response,
+      );
+      return;
+    }
     const next = { ...found.deck };
     if (typeof payload.name === "string") next.name = payload.name.trim();
     if (typeof payload.description === "string") next.description = payload.description;
@@ -825,12 +946,28 @@ async function handlePetApi(request, response, url) {
       sendJson(response, 400, { error: "settings must be an object" });
       return;
     }
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "PATCH", path: url.pathname, body: payload },
+        { action: "update_deck_settings", slug, changes: payload },
+        response,
+      );
+      return;
+    }
     const next = { ...found.deck, settings: { ...(found.deck.settings || {}), ...payload } };
     await writeJsonFile(petDeckPath(slug), next);
     sendJson(response, 200, { ok: true, slug, settings: next.settings });
     return;
   }
   if (parts.length === 2 && request.method === "DELETE") {
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "DELETE", path: url.pathname },
+        { action: "delete_deck", slug },
+        response,
+      );
+      return;
+    }
     const files = database.prepare("SELECT path FROM files WHERE path LIKE ?").all(`/trainer/decks/${slug}/%`);
     for (const file of files) deleteStoredFile(file.path);
     database.prepare("DELETE FROM subscriptions WHERE name = ?").run(`trainer:${slug}`);
@@ -858,10 +995,58 @@ async function handlePetApi(request, response, url) {
       sendJson(response, 400, { error: "position must be a finite number" });
       return;
     }
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "POST", path: url.pathname, body: payload },
+        { action: "create_card", slug, changes: payload },
+        response,
+      );
+      return;
+    }
     const card = { ...payload, id, position };
     delete card.path;
     await writeJsonFile(petCardPath(slug, id), card);
     sendJson(response, 201, { ok: true, card });
+    return;
+  }
+  if (parts[2] === "cards" && parts[3] === "search" && request.method === "GET") {
+    const query = String(url.searchParams.get("q") || "").trim().toLocaleLowerCase("en-US");
+    if (!query) {
+      sendJson(response, 400, { error: "q is required" });
+      return;
+    }
+    const requestedLimit = Number(url.searchParams.get("limit") || 20);
+    const requestedOffset = Number(url.searchParams.get("offset") || 0);
+    const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 100) : 20;
+    const offset = Number.isInteger(requestedOffset) ? Math.max(requestedOffset, 0) : 0;
+    const field = url.searchParams.get("field") || "all";
+    if (!["all", "front", "back"].includes(field)) {
+      sendJson(response, 400, { error: "field must be all, front or back" });
+      return;
+    }
+    const prefix = `/trainer/decks/${slug}/cards/`;
+    const rows = database.prepare("SELECT path FROM files WHERE path LIKE ? ORDER BY path").all(`${prefix}%`);
+    const matches = [];
+    for (const row of rows) {
+      if (!row.path.endsWith(".json") || row.path.slice(prefix.length).includes("/")) continue;
+      const card = readJsonFile(row.path);
+      if (!card) continue;
+      const front = String(card.front || "");
+      const back = String(card.back || "");
+      const haystack = field === "front" ? front : field === "back" ? back : `${front}\n${back}`;
+      if (!haystack.toLocaleLowerCase("en-US").includes(query)) continue;
+      matches.push({ ...card, id: card.id || row.path.slice(prefix.length, -5) });
+    }
+    sendJson(response, 200, {
+      slug,
+      query,
+      field,
+      total: matches.length,
+      offset,
+      limit,
+      hasMore: offset + limit < matches.length,
+      cards: matches.slice(offset, offset + limit),
+    });
     return;
   }
   if (parts[2] === "cards" && parts[3] === "reorder" && request.method === "POST") {
@@ -874,6 +1059,14 @@ async function handlePetApi(request, response, url) {
     const byId = new Map(cards.map((card) => [card.id, card]));
     if (payload.orderedIds.length !== cards.length || payload.orderedIds.some((id) => !byId.has(id))) {
       sendJson(response, 400, { error: "orderedIds must contain every card exactly once" });
+      return;
+    }
+    if (!isApplyingPetProposal(request)) {
+      createPetProposal(
+        { method: "POST", path: url.pathname, body: payload },
+        { action: "reorder_cards", slug, orderedIds: payload.orderedIds },
+        response,
+      );
       return;
     }
     for (const [index, id] of payload.orderedIds.entries()) {
@@ -897,6 +1090,14 @@ async function handlePetApi(request, response, url) {
       for (const field of ["showFirst", "answerMode", "srsEnabled"]) {
         if (Object.prototype.hasOwnProperty.call(payload, field)) next[field] = payload[field];
       }
+      if (!isApplyingPetProposal(request)) {
+        createPetProposal(
+          { method: "PATCH", path: url.pathname, body: payload },
+          { action: "update_card_settings", slug, cardId: id, changes: payload },
+          response,
+        );
+        return;
+      }
       await writeJsonFile(cardPath, next);
       sendJson(response, 200, { ok: true, card: next });
       return;
@@ -907,6 +1108,14 @@ async function handlePetApi(request, response, url) {
     }
     if (parts.length === 4 && request.method === "PATCH") {
       const payload = await readJsonBody(request);
+      if (!isApplyingPetProposal(request)) {
+        createPetProposal(
+          { method: "PATCH", path: url.pathname, body: payload },
+          { action: "update_card", slug, cardId: id, changes: payload },
+          response,
+        );
+        return;
+      }
       const next = { ...existing, ...payload, id };
       delete next.path;
       if (next.position !== undefined && !Number.isFinite(Number(next.position))) {
@@ -919,6 +1128,14 @@ async function handlePetApi(request, response, url) {
       return;
     }
     if (parts.length === 4 && request.method === "DELETE") {
+      if (!isApplyingPetProposal(request)) {
+        createPetProposal(
+          { method: "DELETE", path: url.pathname },
+          { action: "delete_card", slug, cardId: id },
+          response,
+        );
+        return;
+      }
       deleteStoredFile(cardPath);
       sendJson(response, 200, { ok: true, id, deleted: true });
       return;
@@ -930,6 +1147,17 @@ async function handlePetApi(request, response, url) {
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
   try {
+    if (request.method === "GET" && url.pathname === "/api/v2/proposals") {
+      listPetProposals(response);
+      return;
+    }
+    const proposalMatch = url.pathname.match(/^\/api\/v2\/proposals\/([^/]+)\/(approve|reject)$/);
+    if (proposalMatch && request.method === "POST") {
+      const proposalId = decodeURIComponent(proposalMatch[1]);
+      if (proposalMatch[2] === "approve") await applyPetProposal(proposalId, response);
+      else rejectPetProposal(proposalId, response);
+      return;
+    }
     if (url.pathname.startsWith("/api/pet/v1/")) {
       if (!PET_API_TOKEN) {
         sendJson(response, 503, { error: "Pet API token is not configured" });

@@ -20,6 +20,15 @@ h1 { margin-bottom: 8px; font-size: clamp(2rem, 5vw, 3.2rem); letter-spacing: -.
 .secondary-button { color: #513b87; background: #ece5ff; }
 .primary-button:hover, .secondary-button:hover { transform: translateY(-1px); }
 .deck-list { display: grid; gap: 14px; }
+.proposal-panel { margin-top: 24px; padding: 18px; border: 1px solid #d8c8f5; border-radius: 20px; background: #fff9; }
+.proposal-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.proposal-panel-header h2 { margin: 0; }
+.proposal-list { display: grid; gap: 10px; }
+.proposal-item { padding: 14px; border: 1px solid #e2d8f6; border-radius: 14px; background: #fff; }
+.proposal-item h3 { margin: 0 0 6px; font-size: 16px; }
+.proposal-item pre { max-height: 180px; overflow: auto; margin: 8px 0 12px; padding: 10px; border-radius: 10px; background: #f7f3ff; font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; }
+.proposal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.proposal-actions .danger-item { color: #b3261e; }
 .empty-state { padding: 64px 24px; border: 1px dashed #c9b9ee; border-radius: 24px; text-align: center; background: #ffffff99; }
 .empty-icon { display: grid; place-items: center; width: 52px; height: 52px; margin: 0 auto 16px; border-radius: 16px; color: #6750a4; background: #ece5ff; font-size: 2rem; }
 .empty-state h2 { margin-bottom: 8px; }

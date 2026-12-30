@@ -8,6 +8,9 @@ const contextMenu = document.querySelector("#context-menu");
 const cardContextMenu = document.querySelector("#card-context-menu");
 const toast = document.querySelector("#toast");
 const deckList = document.querySelector("#deck-list");
+const proposalPanel = document.querySelector("#proposal-panel");
+const proposalList = document.querySelector("#proposal-list");
+const refreshProposalsButton = document.querySelector("#refresh-proposals");
 const settingsBackdrop = document.querySelector("#settings-backdrop");
 const closeSettingsButton = document.querySelector("#close-settings-button");
 const cancelSettingsButton = document.querySelector("#cancel-settings-button");
@@ -65,7 +68,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=21").catch(() => {}));
 }
 
 function showModal() {
@@ -716,6 +719,65 @@ async function loadDecks() {
   }
 }
 
+const proposalActionNames = {
+  create_deck: "Создание колоды",
+  update_deck: "Изменение колоды",
+  update_deck_settings: "Изменение настроек колоды",
+  delete_deck: "Удаление колоды",
+  create_card: "Создание карточки",
+  update_card: "Изменение карточки",
+  update_card_settings: "Изменение настроек карточки",
+  delete_card: "Удаление карточки",
+  reorder_cards: "Изменение порядка карточек",
+};
+
+async function loadProposals() {
+  if (!proposalPanel || !proposalList) return;
+  try {
+    const response = await fetch("/api/v2/proposals");
+    if (!response.ok) throw new Error("Не удалось загрузить предложения");
+    const result = await response.json();
+    const proposals = (result.proposals || []).filter((item) => item.status === "pending");
+    proposalPanel.hidden = proposals.length === 0;
+    proposalList.innerHTML = proposals.map((proposal) => {
+      const preview = proposal.preview || {};
+      const title = proposalActionNames[preview.action] || preview.action || "Изменение";
+      const details = preview.changes || preview;
+      return `<article class="proposal-item" data-proposal-id="${escapeHtml(proposal.id)}">
+        <h3>${escapeHtml(title)}${preview.slug ? ` · ${escapeHtml(preview.slug)}` : ""}</h3>
+        <pre>${escapeHtml(JSON.stringify(details, null, 2))}</pre>
+        <div class="proposal-actions">
+          <button class="primary-button" type="button" data-proposal-action="approve">Одобрить</button>
+          <button class="secondary-button danger-item" type="button" data-proposal-action="reject">Отклонить</button>
+        </div>
+      </article>`;
+    }).join("");
+  } catch (error) {
+    proposalPanel.hidden = false;
+    proposalList.innerHTML = `<div class="proposal-item">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+proposalList?.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-proposal-action]");
+  const item = event.target.closest("[data-proposal-id]");
+  if (!button || !item) return;
+  button.disabled = true;
+  try {
+    const action = button.dataset.proposalAction;
+    const response = await fetch(`/api/v2/proposals/${encodeURIComponent(item.dataset.proposalId)}/${action}`, { method: "POST" });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Не удалось обработать предложение");
+    showToast(action === "approve" ? "Изменение применено." : "Предложение отклонено.");
+    await Promise.all([loadProposals(), loadDecks()]);
+  } catch (error) {
+    button.disabled = false;
+    showToast(error.message);
+  }
+});
+
+refreshProposalsButton?.addEventListener("click", loadProposals);
+
 function openContextMenu(deck, x, y) {
   contextDeck = deck;
   contextMenu.hidden = false;
@@ -998,3 +1060,4 @@ document.addEventListener("keydown", (event) => {
 });
 
 loadDecks();
+loadProposals();

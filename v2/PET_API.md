@@ -40,12 +40,15 @@ PATCH  /api/pet/v1/decks/{slug}/settings
 ```text
 GET    /api/pet/v1/decks/{slug}/cards
 POST   /api/pet/v1/decks/{slug}/cards
+GET    /api/pet/v1/decks/{slug}/cards/search?q=...&field=all&limit=20&offset=0
 GET    /api/pet/v1/decks/{slug}/cards/{id}
 PATCH  /api/pet/v1/decks/{slug}/cards/{id}
 DELETE /api/pet/v1/decks/{slug}/cards/{id}
 PATCH  /api/pet/v1/decks/{slug}/cards/{id}/settings
 POST   /api/pet/v1/decks/{slug}/cards/reorder
 ```
+
+Поиск карточек выполняется на сервере и возвращает только совпадения — всю колоду скачивать не нужно. Параметр `q` обязателен. `field` может быть `all` (по умолчанию), `front` или `back`; `limit` — от 1 до 100 (по умолчанию 20), `offset` используется для пагинации. В ответе есть `total`, `hasMore` и массив `cards`.
 
 Карточка требует `front` и `back`. `position` необязателен: без него карточка
 добавляется в конец. Позиция может быть дробной, например `12.5`.
