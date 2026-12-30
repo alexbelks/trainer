@@ -356,7 +356,27 @@ async function storeBuffer(filePath, data, mediaType = null) {
 }
 
 async function putFile(filePath, request, response) {
-  const data = await readBody(request);
+  let data = await readBody(request);
+  const cardMatch = filePath.match(/^\/trainer\/decks\/([A-Za-z0-9][A-Za-z0-9_-]{0,80})\/cards\/([^/]+)\.json$/);
+  if (cardMatch && String(request.headers["content-type"] || "").includes("application/json")) {
+    try {
+      const previous = readJsonFile(filePath);
+      const next = JSON.parse(data.toString("utf8"));
+      if (previous && next && typeof next === "object") {
+        for (const side of ["front", "back"]) {
+          if (Object.prototype.hasOwnProperty.call(next, side) && String(next[side]) !== String(previous[side] || "")) {
+            const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
+            if (previous[audioField]) deleteStoredFile(previous[audioField]);
+            delete next[audioField];
+            delete next[`${audioField}SourceHash`];
+          }
+        }
+        data = Buffer.from(JSON.stringify(next), "utf8");
+      }
+    } catch {
+      // Keep the original payload; storeBuffer will preserve existing behavior for invalid JSON.
+    }
+  }
   sendJson(response, 201, await storeBuffer(filePath, data, request.headers["content-type"] || null));
 }
 
@@ -716,6 +736,7 @@ async function writePetCard(slug, id, next, previous = null) {
       const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
       if (before[audioField]) deleteStoredFile(before[audioField]);
       delete value[audioField];
+      delete value[`${audioField}SourceHash`];
     }
   }
   await writeJsonFile(petCardPath(slug, id), value);
@@ -1263,7 +1284,10 @@ async function generateCardAudio(request, response, slug, id) {
   }
   const audioPath = petCardAudioPath(slug, id, side).replace(/\.mp3$/, ".wav");
   await storeBuffer(audioPath, Buffer.from(await result.arrayBuffer()), "audio/wav");
-  const next = { ...existing, [`audio${side[0].toUpperCase()}${side.slice(1)}`]: audioPath };
+  const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
+  const sourceHashField = `${audioField}SourceHash`;
+  const sourceHash = crypto.createHash("sha256").update(text, "utf8").digest("hex");
+  const next = { ...existing, [audioField]: audioPath, [sourceHashField]: sourceHash };
   await writeJsonFile(petCardPath(slug, id), next);
   sendJson(response, 200, { ok: true, id, side, audioPath, card: next });
 }

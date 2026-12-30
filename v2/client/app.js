@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=24").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=26").catch(() => {}));
 }
 
 function showModal() {
@@ -421,8 +421,10 @@ async function playCardAudio(cardId, side, button) {
   if (!card) throw new Error("Карточка не найдена");
   button.disabled = true;
   try {
-    let audioPath = side === "front" ? card.audioFront : card.audioBack;
-    if (!audioPath) {
+    const audioField = side === "front" ? "audioFront" : "audioBack";
+    const sourceHashField = `${audioField}SourceHash`;
+    let audioPath = card[audioField];
+    if (!audioPath || !card[sourceHashField]) {
       const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/cards/${encodeURIComponent(cardId)}/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -431,7 +433,7 @@ async function playCardAudio(cardId, side, button) {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "Не удалось создать озвучку");
       audioPath = result.audioPath;
-      visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, [side === "front" ? "audioFront" : "audioBack"]: audioPath } : item);
+      visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, [audioField]: audioPath, [sourceHashField]: result.card?.[sourceHashField] } : item);
     }
     await new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`).play();
   } finally {
@@ -985,6 +987,8 @@ cardList.addEventListener("submit", async (event) => {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
   const updated = { ...current, ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on" };
+  if (updated.front !== current.front) delete updated.audioFront;
+  if (updated.back !== current.back) delete updated.audioBack;
   visibleCards = visibleCards.map((item) => item.id === cardId ? updated : item);
   renderCards(visibleCards, { hasMore: cardsHasMore });
   showToast("Карточка сохранена.");
