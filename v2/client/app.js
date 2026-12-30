@@ -65,7 +65,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=18").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=20").catch(() => {}));
 }
 
 function showModal() {
@@ -305,6 +305,21 @@ function cardPath(slug, id) {
   return `/trainer/decks/${slug}/cards/${id}.json`;
 }
 
+async function mapWithConcurrency(items, worker, limit = 8) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  async function run() {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+}
+
 async function loadCards(slug) {
   const response = await fetch(`/api/v2/subscriptions/${encodeURIComponent(`trainer:${slug}`)}/manifest`);
   if (!response.ok) throw new Error("Не удалось загрузить список карточек");
@@ -312,12 +327,12 @@ async function loadCards(slug) {
   const paths = (manifest.files || [])
     .map((file) => file.path)
     .filter((path) => path && path.startsWith(`/trainer/decks/${slug}/cards/`) && path.endsWith(".json"));
-  const cards = await Promise.all(paths.map(async (path) => {
+  const cards = await mapWithConcurrency(paths, async (path) => {
     const result = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
     if (!result.ok) return null;
     const card = await result.json();
     return { ...card, id: card.id || path.split("/").pop().replace(/\.json$/, ""), path };
-  }));
+  }, 8);
   return cards.filter(Boolean).sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
 }
 
@@ -377,6 +392,30 @@ function cardEditTemplate(card) {
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
     <div class="form-actions"><button class="secondary-button" type="button" data-cancel-card-edit>Отмена</button><button class="primary-button" type="submit">Сохранить</button></div>
   </form>`;
+}
+
+function midpointPosition(cards, insertIndex) {
+  if (!cards.length) return 0;
+  if (insertIndex <= 0) return (Number(cards[0].position) || 0) - 1;
+  if (insertIndex >= cards.length) return (Number(cards[cards.length - 1].position) || 0) + 1;
+  const previous = Number(cards[insertIndex - 1].position);
+  const next = Number(cards[insertIndex].position);
+  if (!Number.isFinite(previous) || !Number.isFinite(next)) return null;
+  const middle = previous + (next - previous) / 2;
+  if (!Number.isFinite(middle) || middle === previous || middle === next) return null;
+  return middle;
+}
+
+async function normalizeCardPositions(cards) {
+  await mapWithConcurrency(cards, (item, index) => {
+    const { path, ...payload } = item;
+    return fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, position: index }),
+    });
+  }, 8);
+  return cards.map((item, index) => ({ ...item, position: index }));
 }
 
 async function openCardWorkspace(slug, name) {
@@ -584,10 +623,15 @@ async function saveNewCard(formElement) {
   if (!front || !back || !currentDeckSlug) return;
   const id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const insertIndex = Number(formElement.dataset.index) || 0;
-  const existingCards = await loadCards(currentDeckSlug);
+  let existingCards = await loadCards(currentDeckSlug);
+  let position = midpointPosition(existingCards, insertIndex);
+  if (position === null) {
+    existingCards = await normalizeCardPositions(existingCards);
+    position = midpointPosition(existingCards, insertIndex);
+  }
   const card = {
     id, front, back,
-    position: insertIndex,
+    position,
     showFirst: String(data.get("showFirst") || "random"),
     answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
@@ -601,13 +645,6 @@ async function saveNewCard(formElement) {
     card.back = card.back.replaceAll(placeholder, imageMarkdown);
   }
   pendingPastedImages.delete(formElement);
-  await Promise.all(existingCards.filter((item) => (Number(item.position) || 0) >= insertIndex).map((item) => {
-    const { path, ...payload } = item;
-    return fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, position: (Number(item.position) || 0) + 1 }),
-    });
-  }));
   const response = await fetch(`/api/v2/files?path=${encodeURIComponent(cardPath(currentDeckSlug, id))}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card),
   });

@@ -291,8 +291,7 @@ async function readBody(request) {
   return Buffer.concat(chunks);
 }
 
-async function putFile(filePath, request, response) {
-  const data = await readBody(request);
+async function storeBuffer(filePath, data, mediaType = null) {
   const hash = crypto.createHash("sha256").update(data).digest("hex");
   const previousFile = database
     .prepare("SELECT blob_hash FROM files WHERE path = ?")
@@ -315,7 +314,7 @@ async function putFile(filePath, request, response) {
       size_bytes = excluded.size_bytes,
       media_type = COALESCE(excluded.media_type, blobs.media_type),
       verified_at = excluded.verified_at
-  `).run(hash, data.length, request.headers["content-type"] || null, timestamp, timestamp);
+  `).run(hash, data.length, mediaType, timestamp, timestamp);
 
   database.prepare(`
     INSERT INTO files(path, blob_hash, size_bytes, updated_at)
@@ -335,13 +334,18 @@ async function putFile(filePath, request, response) {
     }, [filePath]);
   }
 
-  sendJson(response, 201, {
+  return {
     ok: true,
     path: filePath,
     hash,
     sizeBytes: data.length,
     existed,
-  });
+  };
+}
+
+async function putFile(filePath, request, response) {
+  const data = await readBody(request);
+  sendJson(response, 201, await storeBuffer(filePath, data, request.headers["content-type"] || null));
 }
 
 function getFile(filePath, response, headOnly = false) {
@@ -378,12 +382,9 @@ function getFileHash(filePath, response) {
   });
 }
 
-function deleteFile(filePath, response) {
+function deleteStoredFile(filePath) {
   const file = database.prepare("SELECT blob_hash FROM files WHERE path = ?").get(filePath);
-  if (!file) {
-    sendJson(response, 404, { error: "File not found" });
-    return;
-  }
+  if (!file) return false;
   database.prepare("DELETE FROM files WHERE path = ?").run(filePath);
   updateSubscriptionsForFile(filePath, file.blob_hash, null);
   addFileEvent({
@@ -391,6 +392,14 @@ function deleteFile(filePath, response) {
     path: filePath,
     oldHash: file.blob_hash,
   }, [filePath]);
+  return true;
+}
+
+function deleteFile(filePath, response) {
+  if (!deleteStoredFile(filePath)) {
+    sendJson(response, 404, { error: "File not found" });
+    return;
+  }
   sendJson(response, 200, {
     ok: true,
     path: filePath,
@@ -653,9 +662,288 @@ function deleteSubscription(subscriptionName, response) {
   });
 }
 
+// Pet API works with decks and cards, not with the underlying blob paths.
+const PET_API_TOKEN = process.env.TRAINER_PET_API_TOKEN || process.env.PET_API_TOKEN || "";
+
+function petSlug(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(value)) {
+    const error = new Error("slug must contain only latin letters, numbers, _ or -");
+    error.statusCode = 400;
+    throw error;
+  }
+  return value;
+}
+
+function petCardId(value) {
+  if (value !== undefined && (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$/.test(value))) {
+    const error = new Error("Invalid card id");
+    error.statusCode = 400;
+    throw error;
+  }
+  return value || crypto.randomUUID();
+}
+
+function petDeckPath(slug) {
+  return `/trainer/decks/${slug}/deck.json`;
+}
+
+function petCardPath(slug, id) {
+  return `/trainer/decks/${slug}/cards/${id}.json`;
+}
+
+function readJsonFile(filePath) {
+  const file = database.prepare("SELECT blob_hash FROM files WHERE path = ?").get(filePath);
+  if (!file) return null;
+  const filename = blobPath(file.blob_hash);
+  if (!fs.existsSync(filename)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filename, "utf8"));
+  } catch {
+    const error = new Error(`Stored file is not valid JSON: ${filePath}`);
+    error.statusCode = 500;
+    throw error;
+  }
+}
+
+async function writeJsonFile(filePath, value) {
+  return storeBuffer(filePath, Buffer.from(JSON.stringify(value), "utf8"), "application/json; charset=utf-8");
+}
+
+function findPetDeck(slug) {
+  const subscription = database.prepare("SELECT id, name, root_hash, created_at, updated_at FROM subscriptions WHERE name = ?")
+    .get(`trainer:${slug}`);
+  const deck = readJsonFile(petDeckPath(slug));
+  if (!subscription || !deck) return null;
+  return { slug, subscription, deck };
+}
+
+function petCards(slug) {
+  const prefix = `/trainer/decks/${slug}/cards/`;
+  const rows = database.prepare("SELECT path FROM files WHERE path LIKE ? ORDER BY path").all(`${prefix}%`);
+  return rows.map((row) => {
+    if (!row.path.startsWith(prefix) || !row.path.endsWith(".json") || row.path.slice(prefix.length).includes("/")) return null;
+    const card = readJsonFile(row.path);
+    if (!card) return null;
+    const id = card.id || row.path.slice(prefix.length, -5);
+    return { ...card, id, path: undefined };
+  }).filter(Boolean).sort((left, right) => (Number(left.position) || 0) - (Number(right.position) || 0));
+}
+
+function petNotFound(response, message) {
+  sendJson(response, 404, { error: message });
+}
+
+async function createPetDeck(payload, response) {
+  const slug = petSlug(payload?.slug);
+  const name = typeof payload?.name === "string" ? payload.name.trim() : "";
+  if (!name) {
+    sendJson(response, 400, { error: "name is required" });
+    return;
+  }
+  if (findPetDeck(slug) || database.prepare("SELECT 1 FROM subscriptions WHERE name = ?").get(`trainer:${slug}`)) {
+    sendJson(response, 409, { error: "Deck already exists" });
+    return;
+  }
+  const subscriptionName = `trainer:${slug}`;
+  const subscriptionId = `sub_${crypto.randomUUID()}`;
+  const timestamp = now();
+  const pattern = `/trainer/decks/${slug}/**`;
+  database.transaction(() => {
+    database.prepare("INSERT INTO subscriptions(id, name, created_at, updated_at) VALUES (?, ?, ?, ?)")
+      .run(subscriptionId, subscriptionName, timestamp, timestamp);
+    database.prepare("INSERT INTO subscription_patterns(subscription_id, pattern) VALUES (?, ?)")
+      .run(subscriptionId, pattern);
+  })();
+  recalculateSubscription(subscriptionId);
+  try {
+    const deck = {
+      name,
+      description: typeof payload.description === "string" ? payload.description : "",
+      settings: payload.settings && typeof payload.settings === "object" ? payload.settings : {},
+    };
+    await writeJsonFile(petDeckPath(slug), deck);
+    sendJson(response, 201, { ok: true, slug, subscriptionName, deck });
+  } catch (error) {
+    database.prepare("DELETE FROM subscriptions WHERE id = ?").run(subscriptionId);
+    throw error;
+  }
+}
+
+async function handlePetApi(request, response, url) {
+  const parts = url.pathname.split("/").filter(Boolean).slice(3); // api / pet / v1
+  if (request.method === "GET" && parts.length === 1 && parts[0] === "health") {
+    sendJson(response, 200, { ok: true, service: "trainer-pet-api", version: 1 });
+    return;
+  }
+  if (parts.length === 1 && parts[0] === "decks" && request.method === "GET") {
+    const rows = database.prepare("SELECT name, root_hash, created_at, updated_at FROM subscriptions WHERE name LIKE 'trainer:%' ORDER BY name").all();
+    const decks = rows.map((row) => {
+      const slug = row.name.slice("trainer:".length);
+      const deck = readJsonFile(petDeckPath(slug));
+      return deck ? { slug, subscriptionName: row.name, ...deck, rootHash: row.root_hash, createdAt: row.created_at, updatedAt: row.updated_at } : null;
+    }).filter(Boolean);
+    sendJson(response, 200, { decks });
+    return;
+  }
+  if (parts.length === 1 && parts[0] === "decks" && request.method === "POST") {
+    await createPetDeck(await readJsonBody(request), response);
+    return;
+  }
+  if (parts[0] !== "decks" || !parts[1]) {
+    sendJson(response, 404, { error: "Pet API route not found" });
+    return;
+  }
+  const slug = petSlug(decodeURIComponent(parts[1]));
+  const found = findPetDeck(slug);
+  if (!found) {
+    petNotFound(response, "Deck not found");
+    return;
+  }
+  if (parts.length === 2 && request.method === "GET") {
+    sendJson(response, 200, { slug, subscriptionName: found.subscription.name, ...found.deck, rootHash: found.subscription.root_hash });
+    return;
+  }
+  if (parts.length === 2 && request.method === "PATCH") {
+    const payload = await readJsonBody(request);
+    const next = { ...found.deck };
+    if (typeof payload.name === "string") next.name = payload.name.trim();
+    if (typeof payload.description === "string") next.description = payload.description;
+    if (payload.settings && typeof payload.settings === "object" && !Array.isArray(payload.settings)) {
+      next.settings = { ...(found.deck.settings || {}), ...payload.settings };
+    }
+    await writeJsonFile(petDeckPath(slug), next);
+    sendJson(response, 200, { ok: true, slug, deck: next });
+    return;
+  }
+  if (parts.length === 3 && parts[2] === "settings" && request.method === "GET") {
+    sendJson(response, 200, { slug, settings: found.deck.settings || {} });
+    return;
+  }
+  if (parts.length === 3 && parts[2] === "settings" && request.method === "PATCH") {
+    const payload = await readJsonBody(request);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      sendJson(response, 400, { error: "settings must be an object" });
+      return;
+    }
+    const next = { ...found.deck, settings: { ...(found.deck.settings || {}), ...payload } };
+    await writeJsonFile(petDeckPath(slug), next);
+    sendJson(response, 200, { ok: true, slug, settings: next.settings });
+    return;
+  }
+  if (parts.length === 2 && request.method === "DELETE") {
+    const files = database.prepare("SELECT path FROM files WHERE path LIKE ?").all(`/trainer/decks/${slug}/%`);
+    for (const file of files) deleteStoredFile(file.path);
+    database.prepare("DELETE FROM subscriptions WHERE name = ?").run(`trainer:${slug}`);
+    sendJson(response, 200, { ok: true, slug, deleted: true });
+    return;
+  }
+  if (parts[2] === "cards" && parts.length === 3 && request.method === "GET") {
+    sendJson(response, 200, { slug, cards: petCards(slug) });
+    return;
+  }
+  if (parts[2] === "cards" && parts.length === 3 && request.method === "POST") {
+    const payload = await readJsonBody(request);
+    if (typeof payload.front !== "string" || typeof payload.back !== "string") {
+      sendJson(response, 400, { error: "front and back are required" });
+      return;
+    }
+    const cards = petCards(slug);
+    const id = petCardId(payload.id);
+    if (cards.some((card) => card.id === id)) {
+      sendJson(response, 409, { error: "Card already exists" });
+      return;
+    }
+    const position = payload.position === undefined ? (cards.length ? Number(cards[cards.length - 1].position) + 1 : 0) : Number(payload.position);
+    if (!Number.isFinite(position)) {
+      sendJson(response, 400, { error: "position must be a finite number" });
+      return;
+    }
+    const card = { ...payload, id, position };
+    delete card.path;
+    await writeJsonFile(petCardPath(slug, id), card);
+    sendJson(response, 201, { ok: true, card });
+    return;
+  }
+  if (parts[2] === "cards" && parts[3] === "reorder" && request.method === "POST") {
+    const payload = await readJsonBody(request);
+    if (!Array.isArray(payload.orderedIds)) {
+      sendJson(response, 400, { error: "orderedIds must be an array" });
+      return;
+    }
+    const cards = petCards(slug);
+    const byId = new Map(cards.map((card) => [card.id, card]));
+    if (payload.orderedIds.length !== cards.length || payload.orderedIds.some((id) => !byId.has(id))) {
+      sendJson(response, 400, { error: "orderedIds must contain every card exactly once" });
+      return;
+    }
+    for (const [index, id] of payload.orderedIds.entries()) {
+      const card = byId.get(id);
+      await writeJsonFile(petCardPath(slug, id), { ...card, position: index });
+    }
+    sendJson(response, 200, { ok: true, cards: petCards(slug) });
+    return;
+  }
+  if (parts[2] === "cards" && parts[3]) {
+    const id = petCardId(decodeURIComponent(parts[3]));
+    const cardPath = petCardPath(slug, id);
+    const existing = readJsonFile(cardPath);
+    if (!existing) {
+      petNotFound(response, "Card not found");
+      return;
+    }
+    if (parts.length === 5 && parts[4] === "settings" && request.method === "PATCH") {
+      const payload = await readJsonBody(request);
+      const next = { ...existing, id };
+      for (const field of ["showFirst", "answerMode", "srsEnabled"]) {
+        if (Object.prototype.hasOwnProperty.call(payload, field)) next[field] = payload[field];
+      }
+      await writeJsonFile(cardPath, next);
+      sendJson(response, 200, { ok: true, card: next });
+      return;
+    }
+    if (parts.length === 4 && request.method === "GET") {
+      sendJson(response, 200, { card: existing });
+      return;
+    }
+    if (parts.length === 4 && request.method === "PATCH") {
+      const payload = await readJsonBody(request);
+      const next = { ...existing, ...payload, id };
+      delete next.path;
+      if (next.position !== undefined && !Number.isFinite(Number(next.position))) {
+        sendJson(response, 400, { error: "position must be a finite number" });
+        return;
+      }
+      if (next.position !== undefined) next.position = Number(next.position);
+      await writeJsonFile(cardPath, next);
+      sendJson(response, 200, { ok: true, card: next });
+      return;
+    }
+    if (parts.length === 4 && request.method === "DELETE") {
+      deleteStoredFile(cardPath);
+      sendJson(response, 200, { ok: true, id, deleted: true });
+      return;
+    }
+  }
+  sendJson(response, 404, { error: "Pet API route not found" });
+}
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
   try {
+    if (url.pathname.startsWith("/api/pet/v1/")) {
+      if (!PET_API_TOKEN) {
+        sendJson(response, 503, { error: "Pet API token is not configured" });
+        return;
+      }
+      const authorization = request.headers.authorization || "";
+      const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+      if (suppliedToken !== PET_API_TOKEN) {
+        sendJson(response, 401, { error: "Invalid pet API token" });
+        return;
+      }
+      await handlePetApi(request, response, url);
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/api/v2/health") {
       sendJson(response, 200, { ok: true, service: "trainer-v2" });
       return;
