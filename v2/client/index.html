@@ -86,6 +86,8 @@
               <option value="back-for-front">Вводить ответ для лицевой стороны</option>
               <option value="both">Случайное направление</option>
             </select>
+            <label class="range-setting" for="deck-speech-rate">Скорость озвучки <output id="deck-speech-rate-value">1.00×</output></label>
+            <input id="deck-speech-rate" name="speechRate" type="range" min="0.5" max="2" step="0.05" value="1">
           </fieldset>
           <div class="form-actions">
             <button class="secondary-button" id="cancel-button" type="button">Отмена</button>
@@ -124,6 +126,8 @@
             <option value="back-for-front">Вводить ответ для лицевой стороны</option>
             <option value="both">Случайное направление</option>
           </select>
+          <label class="range-setting" for="settings-speech-rate">Скорость озвучки <output id="settings-speech-rate-value">1.00×</output></label>
+          <input id="settings-speech-rate" name="speechRate" type="range" min="0.5" max="2" step="0.05" value="1">
           <fieldset class="settings-fieldset">
             <legend>Интервальное повторение</legend>
             <label class="toggle-row"><input id="settings-srs-enabled" name="srsEnabled" type="checkbox"> Использовать модель полузабывания</label>

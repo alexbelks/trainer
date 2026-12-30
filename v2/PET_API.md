@@ -44,6 +44,7 @@ PATCH  /api/pet/v1/decks/{slug}/settings
   "settings": {
     "showFirst": "front",
     "answerMode": "front-for-back",
+    "speechRate": 1,
     "speakFront": true,
     "speakBack": false
   }
@@ -76,6 +77,7 @@ POST   /api/pet/v1/decks/{slug}/cards/reorder
   "showFirst": "front",
   "answerMode": "front-for-back",
   "srsEnabled": true,
+  "speechRate": 1,
   "speakFront": true,
   "speakBack": false
 }

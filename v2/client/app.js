@@ -56,6 +56,7 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   shiftC: -Math.log(118687.789) / 0.895928,
   minIntervalMinutes: 10,
   enableKTraining: true,
+  speechRate: 1,
 });
 const K_MIN = 0.1;
 const K_MAX = 2;
@@ -72,7 +73,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=29").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=31").catch(() => {}));
 }
 
 function showModal() {
@@ -117,6 +118,7 @@ function settingsFromForm() {
     shiftC,
     minIntervalMinutes: Number(data.get("minIntervalMinutes")) || DEFAULT_DECK_SETTINGS.minIntervalMinutes,
     enableKTraining: data.get("enableKTraining") === "on",
+    speechRate: Math.max(0.5, Math.min(2, Number(data.get("speechRate")) || DEFAULT_DECK_SETTINGS.speechRate)),
   };
 }
 
@@ -127,6 +129,8 @@ function fillSettingsForm(settings) {
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
     batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", minIntervalMinutes: "#settings-min-interval",
   })) document.querySelector(field).value = value[name];
+  document.querySelector("#settings-speech-rate").value = value.speechRate;
+  document.querySelector("#settings-speech-rate-value").textContent = `${Number(value.speechRate).toFixed(2)}×`;
   const kSlider = normalizedLog(value.k, K_MIN, K_MAX);
   document.querySelector("#settings-k").value = kSlider;
   document.querySelector("#settings-c").value = Math.max(C_SLIDER_MIN, Math.min(C_SLIDER_MAX, -Number(value.shiftC)));
@@ -139,6 +143,7 @@ function fillSettingsForm(settings) {
 function renderSrsChart() {
   if (!window.SRS) return;
   const settings = settingsFromForm();
+  document.querySelector("#settings-speech-rate-value").textContent = `${settings.speechRate.toFixed(2)}×`;
   document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
   document.querySelector("#settings-c-value").textContent = (-settings.shiftC).toFixed(2);
   const logK = Math.log(Math.max(0.1, settings.k));
@@ -427,7 +432,7 @@ async function playCardAudio(cardId, side, button) {
     const audioField = side === "front" ? "audioFront" : "audioBack";
     const sourceHashField = `${audioField}SourceHash`;
     let audioPath = card[audioField];
-    if (!audioPath || !card[sourceHashField]) {
+    if (true) {
       const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/cards/${encodeURIComponent(cardId)}/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -537,7 +542,7 @@ async function playStudyAudio(card, side) {
   const audioField = side === "front" ? "audioFront" : "audioBack";
   const sourceHashField = `${audioField}SourceHash`;
   let audioPath = card[audioField];
-  if (!audioPath || !card[sourceHashField]) {
+  if (true) {
     const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/cards/${encodeURIComponent(card.id)}/audio`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -559,6 +564,26 @@ function maybePlayStudyAudio(card, side) {
   if (studyAudioKey === key) return;
   studyAudioKey = key;
   playStudyAudio(card, side).catch(() => {});
+}
+
+async function refreshStudyDueCards() {
+  const now = Date.now();
+  const dueIds = Object.entries(studyStates)
+    .filter(([, state]) => Number(state?.due) <= now)
+    .map(([id]) => id);
+  if (!dueIds.length) return;
+  const remaining = new Set(studyCards.slice(studyIndex + 1).map((card) => card.id));
+  const missingDueIds = dueIds.filter((id) => !remaining.has(id));
+  if (!missingDueIds.length) return;
+  const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dueIds: missingDueIds, knownIds: Object.keys(studyStates), freshLimit: 1 }),
+  });
+  if (!response.ok) return;
+  const result = await response.json().catch(() => ({}));
+  const additions = (result.cards || []).filter((card) => !remaining.has(card.id));
+  studyCards.push(...additions);
 }
 
 function renderStudyCard() {
@@ -649,6 +674,7 @@ async function gradeStudyCard(quality) {
   studyStates[card.id] = result.newState;
   await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
   studyIndex += 1;
+  await refreshStudyDueCards();
   studyRevealed = false;
   studyAudioKey = "";
   renderStudyCard();
@@ -946,6 +972,9 @@ settingsBackdrop.addEventListener("click", (event) => {
 });
 settingsForm.addEventListener("submit", saveSettings);
 settingsForm.addEventListener("input", renderSrsChart);
+document.querySelector("#deck-speech-rate").addEventListener("input", (event) => {
+  document.querySelector("#deck-speech-rate-value").textContent = `${Number(event.target.value).toFixed(2)}×`;
+});
 backToDecks.addEventListener("click", closeCardWorkspace);
 backFromStudy.addEventListener("click", closeStudyWorkspace);
 
@@ -1099,6 +1128,7 @@ async function submitDeck(event) {
   const settings = {
     showFirst: String(formData.get("showFirst") || "random"),
     answerMode: String(formData.get("answerMode") || "front-for-back"),
+    speechRate: Math.max(0.5, Math.min(2, Number(formData.get("speechRate")) || DEFAULT_DECK_SETTINGS.speechRate)),
   };
   if (!name) {
     showToast("Введите название колоды.");

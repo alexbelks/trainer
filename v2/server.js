@@ -1291,10 +1291,23 @@ async function generateCardAudio(request, response, slug, id) {
     return;
   }
   const voice = typeof payload.voice === "string" && /^[a-z0-9_-]{1,80}$/i.test(payload.voice) ? payload.voice : "en_US-lessac-medium";
+  const deck = readJsonFile(petDeckPath(slug));
+  const requestedRate = Number(deck?.settings?.speechRate);
+  const speechRate = Number.isFinite(requestedRate) ? Math.min(2, Math.max(0.5, requestedRate)) : 1;
+  const sourceHash = crypto.createHash("sha256").update(`${voice}\n${speechRate}\n${text}`, "utf8").digest("hex");
+  const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
+  const sourceHashField = `${audioField}SourceHash`;
+  if (existing[audioField] && existing[sourceHashField] === sourceHash) {
+    const stored = database.prepare("SELECT blob_hash FROM files WHERE path = ?").get(existing[audioField]);
+    if (stored && fs.existsSync(blobPath(stored.blob_hash))) {
+      sendJson(response, 200, { ok: true, id, side, audioPath: existing[audioField], card: existing });
+      return;
+    }
+  }
   const result = await fetch(TRAINER_TTS_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice }),
+    body: JSON.stringify({ text, voice, length_scale: 1 / speechRate }),
   });
   if (!result.ok) {
     const details = await result.text().catch(() => "");
@@ -1303,9 +1316,6 @@ async function generateCardAudio(request, response, slug, id) {
   }
   const audioPath = petCardAudioPath(slug, id, side).replace(/\.mp3$/, ".wav");
   await storeBuffer(audioPath, Buffer.from(await result.arrayBuffer()), "audio/wav");
-  const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
-  const sourceHashField = `${audioField}SourceHash`;
-  const sourceHash = crypto.createHash("sha256").update(text, "utf8").digest("hex");
   const next = { ...existing, [audioField]: audioPath, [sourceHashField]: sourceHash };
   await writeJsonFile(petCardPath(slug, id), next);
   sendJson(response, 200, { ok: true, id, side, audioPath, card: next });
