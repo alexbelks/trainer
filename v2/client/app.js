@@ -29,6 +29,7 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   qCeil100: 0.875,
   k: 0.895928,
   curveB: 118687.789,
+  minIntervalMinutes: 10,
   enableKTraining: true,
 });
 const K_MIN = 0.1;
@@ -103,6 +104,7 @@ function settingsFromForm() {
     qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
     k,
     curveB,
+    minIntervalMinutes: Number(data.get("minIntervalMinutes")) || DEFAULT_DECK_SETTINGS.minIntervalMinutes,
     enableKTraining: data.get("enableKTraining") === "on",
   };
 }
@@ -112,7 +114,7 @@ function fillSettingsForm(settings) {
   for (const [name, field] of Object.entries({
     order: "#settings-order", showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
-    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil",
+    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", minIntervalMinutes: "#settings-min-interval",
   })) document.querySelector(field).value = value[name];
   const kSlider = normalizedLog(value.k, K_MIN, K_MAX);
   document.querySelector("#settings-k").value = kSlider;
@@ -129,7 +131,10 @@ function renderSrsChart() {
   document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
   document.querySelector("#settings-b-value").textContent = formatB(settings.curveB);
   const logK = Math.log(Math.max(0.1, settings.k));
-  const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, { curveB: settings.curveB }));
+  const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, {
+    curveB: settings.curveB,
+    minIntervalMinutes: settings.minIntervalMinutes,
+  }));
   const width = 640;
   const height = 220;
   const padding = 28;
