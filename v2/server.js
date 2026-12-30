@@ -254,7 +254,7 @@ const CONTENT_TYPES = {
   ".svg": "image/svg+xml",
 };
 
-async function serveClient(url, response) {
+async function serveClient(url, response, headOnly = false) {
   const requested = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
   const filename = path.resolve(CLIENT_ROOT, `.${requested}`);
   if (filename !== CLIENT_ROOT && !filename.startsWith(`${CLIENT_ROOT}${path.sep}`)) {
@@ -269,7 +269,8 @@ async function serveClient(url, response) {
       "Content-Length": stat.size,
       "Cache-Control": "no-cache",
     });
-    fs.createReadStream(filename).pipe(response);
+    if (headOnly) response.end();
+    else fs.createReadStream(filename).pipe(response);
   } catch {
     sendJson(response, 404, { error: "Not found" });
   }
@@ -499,6 +500,27 @@ async function createSubscription(request, response) {
   });
 }
 
+function listSubscriptions(url, response) {
+  const prefix = url.searchParams.get("prefix");
+  const rows = prefix
+    ? database.prepare(`
+        SELECT name, root_hash, created_at, updated_at
+        FROM subscriptions WHERE name LIKE ? ORDER BY name
+      `).all(`${prefix}%`)
+    : database.prepare(`
+        SELECT name, root_hash, created_at, updated_at
+        FROM subscriptions ORDER BY name
+      `).all();
+  sendJson(response, 200, {
+    subscriptions: rows.map((row) => ({
+      name: row.name,
+      rootHash: row.root_hash,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    })),
+  });
+}
+
 function getSubscription(subscriptionName, response) {
   const subscription = database
     .prepare("SELECT id, name, root_hash, created_at, updated_at FROM subscriptions WHERE name = ?")
@@ -662,6 +684,10 @@ const server = http.createServer(async (request, response) => {
       await moveFile(request, response);
       return;
     }
+    if (request.method === "GET" && url.pathname === "/api/v2/subscriptions") {
+      listSubscriptions(url, response);
+      return;
+    }
     if (request.method === "POST" && url.pathname === "/api/v2/subscriptions") {
       await createSubscription(request, response);
       return;
@@ -690,8 +716,8 @@ const server = http.createServer(async (request, response) => {
       deleteSubscription(decodeURIComponent(subscriptionMatch[1]), response);
       return;
     }
-    if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
-      await serveClient(url, response);
+    if ((request.method === "GET" || request.method === "HEAD") && !url.pathname.startsWith("/api/")) {
+      await serveClient(url, response, request.method === "HEAD");
       return;
     }
     sendJson(response, 404, { error: "Not found" });
