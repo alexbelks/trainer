@@ -802,6 +802,25 @@ function deckCardsPage(slug, offset, limit) {
   };
 }
 
+function studyCardsPage(slug, dueIds, knownIds, freshLimit) {
+  const cards = petCards(slug);
+  const byId = new Map(cards.map((card) => [String(card.id), card]));
+  const due = [];
+  const dueSet = new Set();
+  for (const rawId of dueIds) {
+    const card = byId.get(String(rawId));
+    if (card && !dueSet.has(card.id)) {
+      due.push(card);
+      dueSet.add(card.id);
+    }
+  }
+  const known = new Set(knownIds.map((id) => String(id)));
+  const fresh = cards
+    .filter((card) => !known.has(String(card.id)) && !dueSet.has(card.id))
+    .slice(0, freshLimit);
+  return { cards: [...due, ...fresh], dueCount: due.length, freshCount: fresh.length };
+}
+
 function pronunciationText(value) {
   let text = String(value || "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
@@ -1332,6 +1351,21 @@ const server = http.createServer(async (request, response) => {
       const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 100) : 50;
       const offset = Number.isInteger(requestedOffset) ? Math.max(requestedOffset, 0) : 0;
       sendJson(response, 200, { slug, ...deckCardsPage(slug, offset, limit) });
+      return;
+    }
+    const studyCardsMatch = url.pathname.match(/^\/api\/v2\/decks\/([A-Za-z0-9][A-Za-z0-9_-]{0,80})\/study-cards$/);
+    if (studyCardsMatch && request.method === "POST") {
+      const slug = studyCardsMatch[1];
+      const payload = await readJsonBody(request);
+      const dueIds = Array.isArray(payload?.dueIds) ? payload.dueIds.map(String).slice(0, 1000) : [];
+      const knownIds = Array.isArray(payload?.knownIds) ? payload.knownIds.map(String) : [];
+      const requestedFresh = Number(payload?.freshLimit);
+      const freshLimit = Number.isInteger(requestedFresh) ? Math.min(Math.max(requestedFresh, 1), 100) : 50;
+      if (!findPetDeck(slug)) {
+        sendJson(response, 404, { error: "Колода не найдена" });
+        return;
+      }
+      sendJson(response, 200, { slug, ...studyCardsPage(slug, dueIds, knownIds, freshLimit) });
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/v2/files/hash") {

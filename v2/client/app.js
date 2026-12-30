@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=26").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=27").catch(() => {}));
 }
 
 function showModal() {
@@ -550,15 +550,26 @@ async function openStudyWorkspace(slug, name) {
   studyWorkspace.hidden = false;
   studyCard.innerHTML = `<div class="study-empty">Загрузка карточек…</div>`;
   try {
-    const [cards, localState, settings] = await Promise.all([
-      loadCards(slug), TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug),
+    const [localState, settings] = await Promise.all([
+      TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug),
     ]);
-    studyCards = cards;
     studyStates = localState.cardStates || {};
     studySettings = settings;
+    const now = Date.now();
+    const dueIds = Object.entries(studyStates)
+      .filter(([, state]) => Number(state?.due) <= now)
+      .sort(([, left], [, right]) => Number(left?.due) - Number(right?.due))
+      .map(([id]) => id);
+    const response = await fetch(`/api/v2/decks/${encodeURIComponent(slug)}/study-cards`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dueIds, knownIds: Object.keys(studyStates), freshLimit: 50 }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Не удалось загрузить карточки для обучения");
+    studyCards = result.cards || [];
     studyIndex = 0;
     studyRevealed = false;
-    studyCards = buildStudyQueue(studyCards, studyStates);
     renderStudyCard();
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
