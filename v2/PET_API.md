@@ -1,5 +1,18 @@
 # Pet API v1
 
+## Озвучка карточки
+
+Серверный endpoint приложения:
+
+```http
+POST /api/v2/decks/{slug}/cards/{id}/audio
+Content-Type: application/json
+
+{"side":"front"}
+```
+
+Для работы используется локальный Piper в Docker. WAV сохраняется отдельным blob-файлом, а в карточке появляется `audioFront` или `audioBack`.
+
 Pet API скрывает внутренние blobs, пути файлов, подписки и манифесты. Он включается
 переменной окружения `TRAINER_PET_API_TOKEN` (допустимо также `PET_API_TOKEN`).
 

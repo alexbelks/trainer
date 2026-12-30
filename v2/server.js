@@ -676,6 +676,7 @@ function deleteSubscription(subscriptionName, response) {
 
 // Pet API works with decks and cards, not with the underlying blob paths.
 const PET_API_TOKEN = process.env.TRAINER_PET_API_TOKEN || process.env.PET_API_TOKEN || "";
+const TRAINER_TTS_URL = process.env.TRAINER_TTS_URL || "http://piper:5000/synthesize";
 
 function petSlug(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(value)) {
@@ -701,6 +702,10 @@ function petDeckPath(slug) {
 
 function petCardPath(slug, id) {
   return `/trainer/decks/${slug}/cards/${id}.json`;
+}
+
+function petCardAudioPath(slug, id, side) {
+  return `/trainer/decks/${slug}/cards/${id}/audio-${side}.mp3`;
 }
 
 function readJsonFile(filePath) {
@@ -760,6 +765,18 @@ function deckCardsPage(slug, offset, limit) {
     hasMore: offset + limit < cards.length,
     cards: cards.slice(offset, offset + limit),
   };
+}
+
+function pronunciationText(value) {
+  let text = String(value || "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(^|\s)\/[^/\r\n]{1,120}\/(?!\w)/gu, "$1 ")
+    .replace(/(^|\s)\[[^\]\r\n]{1,120}\](?!\w)/gu, "$1 ")
+    .replace(/(^|\n)\s*(?:транскрипция|transcription|ipa)\s*:\s*[^\n]*/giu, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text;
 }
 
 function petApiDocumentation() {
@@ -1205,6 +1222,38 @@ async function handlePetApi(request, response, url) {
   sendJson(response, 404, { error: "Pet API route not found" });
 }
 
+async function generateCardAudio(request, response, slug, id) {
+  const existing = readJsonFile(petCardPath(slug, id));
+  if (!existing) {
+    sendJson(response, 404, { error: "Card not found" });
+    return;
+  }
+  const payload = await readJsonBody(request);
+  const side = payload.side === "back" ? "back" : "front";
+  const sourceText = typeof payload.text === "string" && payload.text.trim() ? payload.text.trim() : String(existing[side] || "").trim();
+  const text = pronunciationText(sourceText);
+  if (!text) {
+    sendJson(response, 400, { error: `${side} text is empty` });
+    return;
+  }
+  const voice = typeof payload.voice === "string" && /^[a-z0-9_-]{1,80}$/i.test(payload.voice) ? payload.voice : "en_US-lessac-medium";
+  const result = await fetch(TRAINER_TTS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice }),
+  });
+  if (!result.ok) {
+    const details = await result.text().catch(() => "");
+    sendJson(response, 502, { error: "TTS provider error", details: details.slice(0, 500) });
+    return;
+  }
+  const audioPath = petCardAudioPath(slug, id, side).replace(/\.mp3$/, ".wav");
+  await storeBuffer(audioPath, Buffer.from(await result.arrayBuffer()), "audio/wav");
+  const next = { ...existing, [`audio${side[0].toUpperCase()}${side.slice(1)}`]: audioPath };
+  await writeJsonFile(petCardPath(slug, id), next);
+  sendJson(response, 200, { ok: true, id, side, audioPath, card: next });
+}
+
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
   try {
@@ -1249,6 +1298,11 @@ const server = http.createServer(async (request, response) => {
     }
     if (request.method === "GET" && url.pathname === "/api/v2/files/hash") {
       getFileHash(logicalPath(url), response);
+      return;
+    }
+    const audioMatch = url.pathname.match(/^\/api\/v2\/decks\/([A-Za-z0-9][A-Za-z0-9_-]{0,80})\/cards\/([^/]+)\/audio$/);
+    if (audioMatch && request.method === "POST") {
+      await generateCardAudio(request, response, audioMatch[1], decodeURIComponent(audioMatch[2]));
       return;
     }
     if (url.pathname === "/api/v2/files" && request.method === "PUT") {

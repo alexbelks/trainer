@@ -108,6 +108,8 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .insert-card:hover { opacity: 1; background: #f5f0ff; }
 .load-more-cards { width: 100%; padding: 14px 18px; border: 1px solid #c9b9ee; border-radius: 12px; color: #5f469f; background: #f5f0ff; font-weight: 700; cursor: pointer; }
 .load-more-cards:hover { background: #ebe2ff; }
+.audio-button { margin-left: 8px; border: 0; border-radius: 8px; padding: 3px 7px; background: #eee7ff; cursor: pointer; font-size: .9rem; }
+.audio-button:disabled { opacity: .5; cursor: wait; }
 .inline-card-form { padding: 18px; border: 2px solid #c9b9ee; border-radius: 18px; background: #fcfaff; }
 .inline-card-form h3 { margin: 0 0 12px; color: #513b87; }
 .inline-card-form textarea { min-height: 76px; }

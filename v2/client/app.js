@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=22").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=24").catch(() => {}));
 }
 
 function showModal() {
@@ -393,6 +393,50 @@ function renderCards(cards, pageMeta = null) {
     parts.push(`<button class="load-more-cards" type="button" data-load-more-cards>Загрузить ещё карточки</button>`);
   }
   cardList.innerHTML = parts.join("");
+  attachAudioButtons();
+}
+
+function attachAudioButtons() {
+  cardList.querySelectorAll(".card-item").forEach((item) => {
+    ["front", "back"].forEach((side) => {
+      const container = side === "front" ? item.querySelector(".card-face") : item.querySelector(".card-back");
+      if (!container || container.querySelector(`[data-card-audio=\"${side}\"]`)) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "audio-button";
+      button.dataset.cardAudio = side;
+      button.textContent = "🔊";
+      button.title = "Озвучить";
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        playCardAudio(item.dataset.cardId, side, button).catch((error) => showToast(error.message));
+      });
+      container.querySelector(".card-face-label")?.append(button);
+    });
+  });
+}
+
+async function playCardAudio(cardId, side, button) {
+  const card = await getCardForAction(cardId);
+  if (!card) throw new Error("Карточка не найдена");
+  button.disabled = true;
+  try {
+    let audioPath = side === "front" ? card.audioFront : card.audioBack;
+    if (!audioPath) {
+      const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/cards/${encodeURIComponent(cardId)}/audio`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ side }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Не удалось создать озвучку");
+      audioPath = result.audioPath;
+      visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, [side === "front" ? "audioFront" : "audioBack"]: audioPath } : item);
+    }
+    await new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`).play();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function cardEditTemplate(card) {
@@ -616,10 +660,18 @@ async function handleImageDrop(event) {
   await insertImageFile(textarea, file);
 }
 
+async function getCardForAction(cardId) {
+  const cached = visibleCards.find((item) => item.id === cardId);
+  if (cached) return cached;
+  const path = cardPath(currentDeckSlug, cardId);
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`);
+  if (!response.ok) return null;
+  return { ...(await response.json()), id: cardId, path };
+}
+
 async function editCard(cardId) {
   closeCardContextMenu();
-  const cards = await loadCards(currentDeckSlug);
-  const card = cards.find((item) => item.id === cardId);
+  const card = await getCardForAction(cardId);
   const item = cardList.querySelector(`[data-card-id="${CSS.escape(cardId)}"]`);
   if (!card || !item) return;
   item.innerHTML = cardEditTemplate(card);
@@ -629,12 +681,12 @@ async function editCard(cardId) {
 async function deleteCard(cardId) {
   closeCardContextMenu();
   if (!window.confirm("Удалить эту карточку?")) return;
-  const cards = await loadCards(currentDeckSlug);
-  const card = cards.find((item) => item.id === cardId);
+  const card = await getCardForAction(cardId);
   if (!card) return;
   const response = await fetch(`/api/v2/files?path=${encodeURIComponent(card.path)}`, { method: "DELETE" });
   if (!response.ok) throw new Error("Не удалось удалить карточку");
-  renderCards(await loadCards(currentDeckSlug));
+  visibleCards = visibleCards.filter((item) => item.id !== cardId);
+  renderCards(visibleCards, { hasMore: cardsHasMore });
   showToast("Карточка удалена.");
 }
 
@@ -920,8 +972,7 @@ cardList.addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = new FormData(editForm);
   const cardId = editForm.dataset.cardId;
-  const cards = await loadCards(currentDeckSlug);
-  const current = cards.find((item) => item.id === cardId);
+  const current = await getCardForAction(cardId);
   if (!current) return;
   const { path, ...payload } = current;
   let back = String(data.get("back") || "").trim();
@@ -933,7 +984,9 @@ cardList.addEventListener("submit", async (event) => {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
-  renderCards(await loadCards(currentDeckSlug));
+  const updated = { ...current, ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on" };
+  visibleCards = visibleCards.map((item) => item.id === cardId ? updated : item);
+  renderCards(visibleCards, { hasMore: cardsHasMore });
   showToast("Карточка сохранена.");
 });
 
