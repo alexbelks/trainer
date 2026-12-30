@@ -1219,7 +1219,7 @@ async function handlePetApi(request, response, url) {
     if (parts.length === 5 && parts[4] === "settings" && request.method === "PATCH") {
       const payload = await readJsonBody(request);
       const next = { ...existing, id };
-      for (const field of ["showFirst", "answerMode", "srsEnabled"]) {
+      for (const field of ["showFirst", "answerMode", "srsEnabled", "speakFront", "speakBack"]) {
         if (Object.prototype.hasOwnProperty.call(payload, field)) next[field] = payload[field];
       }
       if (!isApplyingPetProposal(request)) {

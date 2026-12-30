@@ -43,7 +43,9 @@ PATCH  /api/pet/v1/decks/{slug}/settings
   "description": "Базовые слова",
   "settings": {
     "showFirst": "front",
-    "answerMode": "front-for-back"
+    "answerMode": "front-for-back",
+    "speakFront": true,
+    "speakBack": false
   }
 }
 ```
@@ -73,7 +75,9 @@ POST   /api/pet/v1/decks/{slug}/cards/reorder
   "position": 12.5,
   "showFirst": "front",
   "answerMode": "front-for-back",
-  "srsEnabled": true
+  "srsEnabled": true,
+  "speakFront": true,
+  "speakBack": false
 }
 ```
 
