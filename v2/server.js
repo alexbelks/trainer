@@ -708,6 +708,20 @@ function petCardAudioPath(slug, id, side) {
   return `/trainer/decks/${slug}/cards/${id}/audio-${side}.mp3`;
 }
 
+async function writePetCard(slug, id, next, previous = null) {
+  const before = previous || readJsonFile(petCardPath(slug, id));
+  const value = { ...next, id };
+  for (const side of ["front", "back"]) {
+    if (before && Object.prototype.hasOwnProperty.call(next, side) && String(next[side]) !== String(before[side] || "")) {
+      const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
+      if (before[audioField]) deleteStoredFile(before[audioField]);
+      delete value[audioField];
+    }
+  }
+  await writeJsonFile(petCardPath(slug, id), value);
+  return value;
+}
+
 function readJsonFile(filePath) {
   const file = database.prepare("SELECT blob_hash FROM files WHERE path = ?").get(filePath);
   if (!file) return null;
@@ -1083,7 +1097,7 @@ async function handlePetApi(request, response, url) {
     }
     const card = { ...payload, id, position };
     delete card.path;
-    await writeJsonFile(petCardPath(slug, id), card);
+    await writePetCard(slug, id, card);
     sendJson(response, 201, { ok: true, card });
     return;
   }
@@ -1149,7 +1163,7 @@ async function handlePetApi(request, response, url) {
     }
     for (const [index, id] of payload.orderedIds.entries()) {
       const card = byId.get(id);
-      await writeJsonFile(petCardPath(slug, id), { ...card, position: index });
+      await writePetCard(slug, id, { ...card, position: index });
     }
     sendJson(response, 200, { ok: true, cards: petCards(slug) });
     return;
@@ -1176,8 +1190,8 @@ async function handlePetApi(request, response, url) {
         );
         return;
       }
-      await writeJsonFile(cardPath, next);
-      sendJson(response, 200, { ok: true, card: next });
+      const saved = await writePetCard(slug, id, next, existing);
+      sendJson(response, 200, { ok: true, card: saved });
       return;
     }
     if (parts.length === 4 && request.method === "GET") {
@@ -1201,8 +1215,8 @@ async function handlePetApi(request, response, url) {
         return;
       }
       if (next.position !== undefined) next.position = Number(next.position);
-      await writeJsonFile(cardPath, next);
-      sendJson(response, 200, { ok: true, card: next });
+      const saved = await writePetCard(slug, id, next, existing);
+      sendJson(response, 200, { ok: true, card: saved });
       return;
     }
     if (parts.length === 4 && request.method === "DELETE") {
