@@ -25,6 +25,7 @@ let currentDeckSlug = null;
 let currentDeckName = null;
 let activeInsertIndex = null;
 let contextCardId = null;
+const pendingPastedImages = new WeakMap();
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
   order: "frequency",
@@ -55,7 +56,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=14").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=15").catch(() => {}));
 }
 
 function showModal() {
@@ -318,7 +319,6 @@ function cardFormTemplate(index) {
       <h3>Новая карточка</h3>
       <label>Лицевая сторона<textarea name="front" required placeholder="Вопрос, слово или заголовок"></textarea></label>
       <label>Обратная сторона<textarea name="back" required placeholder="Перевод, ответ или теория"></textarea></label>
-      <label>Изображение <span>(необязательно)</span><input name="image" type="file" accept="image/*"></label>
       <div class="settings-grid">
         <label>Показывать сначала<select name="showFirst">
           <option value="random">Случайную сторону</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
@@ -358,7 +358,6 @@ function cardEditTemplate(card) {
     <h3>Изменить карточку</h3>
     <label>Лицевая сторона<textarea name="front" required>${escapeHtml(card.front || "")}</textarea></label>
     <label>Обратная сторона<textarea name="back" required>${escapeHtml(card.back || "")}</textarea></label>
-    <label>Заменить изображение <span>(необязательно)</span><input name="image" type="file" accept="image/*"></label>
     <div class="settings-grid">
       <label>Показывать сначала<select name="showFirst">
         <option value="random" ${card.showFirst === "random" ? "selected" : ""}>Случайную сторону</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
@@ -422,6 +421,53 @@ async function uploadCardImage(slug, cardId, file) {
   return `![${file.name.replace(/\.[^.]+$/, "")}](${imageUrl})`;
 }
 
+function insertAtCursor(textarea, value) {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? start;
+  textarea.value = `${textarea.value.slice(0, start)}${value}${textarea.value.slice(end)}`;
+  textarea.selectionStart = textarea.selectionEnd = start + value.length;
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function insertImageFile(textarea, file) {
+  const formElement = textarea.closest("form");
+  const cardId = formElement?.dataset.cardId;
+  try {
+    if (cardId && currentDeckSlug) {
+      const markdown = await uploadCardImage(currentDeckSlug, cardId, file);
+      insertAtCursor(textarea, markdown);
+      showToast("Изображение вставлено.");
+      return;
+    }
+    const pending = pendingPastedImages.get(formElement) || [];
+    const index = pending.length;
+    pending.push(file);
+    pendingPastedImages.set(formElement, pending);
+    insertAtCursor(textarea, `![${file.name.replace(/\.[^.]+$/, "") }](TRAINER_PENDING_IMAGE_${index})`);
+    showToast("Изображение будет загружено при сохранении.");
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+async function handleImagePaste(event) {
+  const textarea = event.target.closest("textarea");
+  const clipboard = event.clipboardData;
+  const file = [...(clipboard?.files || [])].find((item) => item.type.startsWith("image/"))
+    || [...(clipboard?.items || [])].find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+  if (!textarea || !file) return;
+  event.preventDefault();
+  await insertImageFile(textarea, file);
+}
+
+async function handleImageDrop(event) {
+  const textarea = event.target.closest("textarea");
+  const file = [...(event.dataTransfer?.files || [])].find((item) => item.type.startsWith("image/"));
+  if (!textarea || !file) return;
+  event.preventDefault();
+  await insertImageFile(textarea, file);
+}
+
 async function editCard(cardId) {
   closeCardContextMenu();
   const cards = await loadCards(currentDeckSlug);
@@ -459,8 +505,15 @@ async function saveNewCard(formElement) {
     answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
   };
-  const imageMarkdown = await uploadCardImage(currentDeckSlug, id, data.get("image"));
-  if (imageMarkdown) card.back = `${back}${back ? "\n\n" : ""}${imageMarkdown}`;
+  const pendingImages = pendingPastedImages.get(formElement) || [];
+  for (let index = 0; index < pendingImages.length; index += 1) {
+    const imageMarkdown = await uploadCardImage(currentDeckSlug, id, pendingImages[index]);
+    const token = `TRAINER_PENDING_IMAGE_${index}`;
+    const placeholder = `![${pendingImages[index].name.replace(/\.[^.]+$/, "")}](${token})`;
+    card.front = card.front.replaceAll(placeholder, imageMarkdown);
+    card.back = card.back.replaceAll(placeholder, imageMarkdown);
+  }
+  pendingPastedImages.delete(formElement);
   await Promise.all(existingCards.filter((item) => (Number(item.position) || 0) >= insertIndex).map((item) => {
     const { path, ...payload } = item;
     return fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
@@ -603,6 +656,9 @@ cardList.addEventListener("submit", async (event) => {
   button.disabled = true;
   try { await saveNewCard(cardForm); } catch (error) { showToast(error.message); button.disabled = false; }
 });
+
+cardList.addEventListener("paste", handleImagePaste);
+cardList.addEventListener("drop", handleImageDrop);
 
 cardList.addEventListener("contextmenu", (event) => {
   const item = event.target.closest(".card-item");

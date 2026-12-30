@@ -1,4 +1,4 @@
-const CACHE = "trainer-v2-shell-14";
+const CACHE = "trainer-v2-shell-15";
 const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./srs.js", "./sync-state.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
