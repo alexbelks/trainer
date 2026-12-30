@@ -53,7 +53,6 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   qCeil100: 0.875,
   k: 0.895928,
   shiftC: -Math.log(118687.789) / 0.895928,
-  minIntervalMinutes: 10,
   enableKTraining: true,
   speechRate: 1,
 });
@@ -72,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=38").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=44").catch(() => {}));
 }
 
 function showModal() {
@@ -98,6 +97,13 @@ function formatInterval(days) {
   return `${(days / 30).toFixed(1)} мес`;
 }
 
+function dueTimeMs(value) {
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return numeric < 1e12 ? numeric * 1000 : numeric;
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
 function settingsFromForm() {
   const data = new FormData(settingsForm);
   const kNormalized = Number(data.get("k"));
@@ -115,7 +121,6 @@ function settingsFromForm() {
     qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
     k,
     shiftC,
-    minIntervalMinutes: Number(data.get("minIntervalMinutes")) || DEFAULT_DECK_SETTINGS.minIntervalMinutes,
     enableKTraining: data.get("enableKTraining") === "on",
     speechRate: Math.max(0.5, Math.min(2, Number(data.get("speechRate")) || DEFAULT_DECK_SETTINGS.speechRate)),
   };
@@ -126,7 +131,7 @@ function fillSettingsForm(settings) {
   for (const [name, field] of Object.entries({
     showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
-    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", minIntervalMinutes: "#settings-min-interval",
+    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil",
   })) document.querySelector(field).value = value[name];
   document.querySelector("#settings-speech-rate").value = value.speechRate;
   document.querySelector("#settings-speech-rate-value").textContent = `${Number(value.speechRate).toFixed(2)}×`;
@@ -148,7 +153,6 @@ function renderSrsChart() {
   const logK = Math.log(Math.max(0.1, settings.k));
   const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, {
     shiftC: settings.shiftC,
-    minIntervalMinutes: settings.minIntervalMinutes,
   }));
   const width = 640;
   const height = 220;
@@ -568,8 +572,8 @@ function maybePlayStudyAudio(card, side) {
 async function refreshStudyQueue() {
   const now = Date.now();
   const dueIds = Object.entries(studyStates)
-    .filter(([, state]) => Number(state?.due) <= now)
-    .sort(([, left], [, right]) => Number(left?.due) - Number(right?.due))
+    .filter(([, state]) => dueTimeMs(state?.due) <= now)
+    .sort(([, left], [, right]) => dueTimeMs(left?.due) - dueTimeMs(right?.due))
     .map(([id]) => id);
   const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
     method: "POST",
@@ -599,7 +603,6 @@ function renderStudyCard() {
     const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
     const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
       shiftC: settings.shiftC,
-      minIntervalMinutes: settings.minIntervalMinutes,
     });
     return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
   };
@@ -643,8 +646,8 @@ async function openStudyWorkspace(slug, name) {
     studySettings = settings;
     const now = Date.now();
     const dueIds = Object.entries(studyStates)
-      .filter(([, state]) => Number(state?.due) <= now)
-      .sort(([, left], [, right]) => Number(left?.due) - Number(right?.due))
+      .filter(([, state]) => dueTimeMs(state?.due) <= now)
+      .sort(([, left], [, right]) => dueTimeMs(left?.due) - dueTimeMs(right?.due))
       .map(([id]) => id);
     const response = await fetch(`/api/v2/decks/${encodeURIComponent(slug)}/study-cards`, {
       method: "POST",
@@ -679,7 +682,6 @@ async function gradeStudyCard(quality) {
   const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
   const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
     shiftC: settings.shiftC,
-    minIntervalMinutes: settings.minIntervalMinutes,
   });
   studyStates[card.id] = result.newState;
   await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
