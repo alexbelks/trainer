@@ -73,7 +73,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=35").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=36").catch(() => {}));
 }
 
 function showModal() {
@@ -568,8 +568,9 @@ function maybePlayStudyAudio(card, side) {
 
 async function refreshStudyDueCards() {
   const now = Date.now();
+  const answeredCardId = studyCards[studyIndex - 1]?.id;
   const dueIds = Object.entries(studyStates)
-    .filter(([, state]) => Number(state?.due) <= now)
+    .filter(([id, state]) => id !== answeredCardId && Number(state?.due) <= now)
     .map(([id]) => id);
   if (!dueIds.length) return;
   const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
@@ -580,10 +581,16 @@ async function refreshStudyDueCards() {
   if (!response.ok) return;
   const result = await response.json().catch(() => ({}));
   const dueSet = new Set(dueIds);
-  const dueCards = (result.cards || []).filter((card) => dueSet.has(card.id));
+  const dueCards = [...new Map(
+    (result.cards || [])
+      .filter((card) => dueSet.has(card.id) && card.id !== answeredCardId)
+      .map((card) => [card.id, card]),
+  ).values()];
   if (!dueCards.length) return;
   const dueCardIds = new Set(dueCards.map((card) => card.id));
-  const remaining = studyCards.slice(studyIndex + 1).filter((card) => !dueCardIds.has(card.id));
+  const remaining = studyCards
+    .slice(studyIndex + 1)
+    .filter((card) => card.id !== answeredCardId && !dueCardIds.has(card.id));
   studyCards.splice(studyIndex + 1, studyCards.length - studyIndex - 1, ...dueCards, ...remaining);
 }
 
@@ -654,7 +661,7 @@ async function openStudyWorkspace(slug, name) {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Не удалось загрузить карточки для обучения");
-    studyCards = result.cards || [];
+    studyCards = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
     studyIndex = 0;
     studyRevealed = false;
     studyAudioKey = "";
