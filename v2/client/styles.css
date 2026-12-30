@@ -40,9 +40,12 @@ input, textarea { width: 100%; padding: 13px 14px; border: 1px solid #cfc3ea; bo
 input:focus, textarea:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 textarea { resize: vertical; }
 .settings-fieldset { margin: 20px 0 0; padding: 14px 14px 4px; border: 1px solid #ded5f2; border-radius: 14px; }
+.deck-create-settings { display: none; }
 .settings-fieldset legend { padding: 0 6px; color: #513b87; font-weight: 750; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .settings-grid label { margin: 8px 0 0; }
+.range-setting output { float: right; color: #6750a4; font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; padding: 0; accent-color: #6750a4; }
 .toggle-row { display: flex; align-items: center; gap: 8px; }
 .toggle-row input { width: auto; }
 .srs-chart { margin: 18px 0 0; padding: 12px; border: 1px solid #ded5f2; border-radius: 14px; background: #fcfbff; }

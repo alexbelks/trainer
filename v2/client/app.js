@@ -28,6 +28,7 @@ const DEFAULT_DECK_SETTINGS = Object.freeze({
   batchSize: 20,
   qCeil100: 0.875,
   k: 0.895928,
+  curveB: 118687.789,
   enableKTraining: true,
 });
 
@@ -71,6 +72,7 @@ function settingsFromForm() {
     batchSize: Number(data.get("batchSize")) || DEFAULT_DECK_SETTINGS.batchSize,
     qCeil100: Number(data.get("qCeil100")) || DEFAULT_DECK_SETTINGS.qCeil100,
     k: Number(data.get("k")) || DEFAULT_DECK_SETTINGS.k,
+    curveB: Number(data.get("curveB")) || DEFAULT_DECK_SETTINGS.curveB,
     enableKTraining: data.get("enableKTraining") === "on",
   };
 }
@@ -80,17 +82,19 @@ function fillSettingsForm(settings) {
   for (const [name, field] of Object.entries({
     order: "#settings-order", showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
-    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", k: "#settings-k",
+    batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", k: "#settings-k", curveB: "#settings-b",
   })) document.querySelector(field).value = value[name];
   document.querySelector("#settings-srs-enabled").checked = Boolean(value.srsEnabled);
   document.querySelector("#settings-train-k").checked = Boolean(value.enableKTraining);
+  document.querySelector("#settings-k-value").textContent = Number(value.k).toFixed(3);
 }
 
 function renderSrsChart() {
   if (!window.SRS) return;
   const settings = settingsFromForm();
+  document.querySelector("#settings-k-value").textContent = settings.k.toFixed(3);
   const logK = Math.log(Math.max(0.1, settings.k));
-  const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget));
+  const values = Array.from({ length: 20 }, (_, index) => SRS.intervalDaysForRepetition(index + 1, 1, logK, settings.pTarget, { curveB: settings.curveB }));
   const width = 640;
   const height = 220;
   const padding = 28;

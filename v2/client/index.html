@@ -40,7 +40,7 @@
           <input id="deck-name" name="name" type="text" placeholder="Например, Учебная колода" autocomplete="off">
           <label for="deck-description">Описание <span>(необязательно)</span></label>
           <textarea id="deck-description" name="description" rows="3" placeholder="Короткое описание колоды"></textarea>
-          <fieldset class="settings-fieldset">
+          <fieldset class="settings-fieldset deck-create-settings">
             <legend>Настройки колоды</legend>
             <label for="deck-order">Порядок новых карточек</label>
             <select id="deck-order" name="order">
@@ -107,7 +107,8 @@
               <label>Скорость обучения k<input id="settings-lr" name="lrLogK" type="number" min="0.001" max="0.2" step="0.001"></label>
               <label>Размер пакета<input id="settings-batch" name="batchSize" type="number" min="5" max="100" step="1"></label>
               <label>Предел оценки 100%<input id="settings-q-ceil" name="qCeil100" type="number" min="0.5" max="0.99" step="0.005"></label>
-              <label>k колоды<input id="settings-k" name="k" type="number" min="0.1" max="2" step="0.001"></label>
+              <label class="range-setting">k колоды <output id="settings-k-value">0.896</output><input id="settings-k" name="k" type="range" min="0.1" max="2" step="0.001"></label>
+              <label>B — константа модели<input id="settings-b" name="curveB" type="number" min="1" max="1000000" step="0.001"></label>
             </div>
             <label class="toggle-row"><input id="settings-train-k" name="enableKTraining" type="checkbox"> Автоматически обучать k</label>
             <figure class="srs-chart">
