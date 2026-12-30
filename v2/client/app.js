@@ -53,7 +53,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=9").catch(() => {}));
 }
 
 function showModal() {
@@ -465,8 +465,6 @@ cardList.addEventListener("click", async (event) => {
     renderCards(await loadCards(currentDeckSlug));
     return;
   }
-  if (event.target.closest("[data-edit-card]")) showToast("Редактирование карточек добавим следующим шагом.");
-  if (event.target.closest("[data-delete-card]")) showToast("Удаление карточек добавим следующим шагом.");
 });
 
 cardList.addEventListener("submit", async (event) => {
