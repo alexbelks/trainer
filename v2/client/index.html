@@ -42,6 +42,14 @@
         </div>
         <div id="card-list" class="card-list"></div>
       </section>
+
+      <section class="study-workspace" id="study-workspace" hidden aria-label="Обучение">
+        <div class="workspace-header">
+          <button class="secondary-button" id="back-from-study" type="button">← Колода</button>
+          <div><p class="eyebrow">ОБУЧЕНИЕ</p><h2 id="study-title">Карточки</h2></div>
+        </div>
+        <div id="study-card" class="study-card"></div>
+      </section>
     </main>
 
     <div class="modal-backdrop" id="modal-backdrop" hidden>
@@ -55,11 +63,6 @@
           <textarea id="deck-description" name="description" rows="3" placeholder="Короткое описание колоды"></textarea>
           <fieldset class="settings-fieldset deck-create-settings">
             <legend>Настройки колоды</legend>
-            <label for="deck-order">Порядок новых карточек</label>
-            <select id="deck-order" name="order">
-              <option value="frequency">По частотности</option>
-              <option value="manual">Вручную</option>
-            </select>
             <label for="deck-show-first">Показывать сначала</label>
             <select id="deck-show-first" name="showFirst">
               <option value="random">Оба варианта случайно</option>
@@ -98,11 +101,6 @@
         <h2 id="settings-title">Настройки колоды</h2>
         <p class="settings-note" id="settings-deck-name"></p>
         <form id="settings-form">
-          <label for="settings-order">Порядок новых карточек</label>
-          <select id="settings-order" name="order">
-            <option value="frequency">По частотности</option>
-            <option value="manual">Вручную</option>
-          </select>
           <label for="settings-show-first">Показывать сначала</label>
           <select id="settings-show-first" name="showFirst">
             <option value="random">Оба варианта случайно</option>

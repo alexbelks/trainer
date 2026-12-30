@@ -19,16 +19,24 @@ const cardWorkspace = document.querySelector("#card-workspace");
 const cardList = document.querySelector("#card-list");
 const workspaceTitle = document.querySelector("#workspace-title");
 const backToDecks = document.querySelector("#back-to-decks");
+const studyWorkspace = document.querySelector("#study-workspace");
+const studyCard = document.querySelector("#study-card");
+const studyTitle = document.querySelector("#study-title");
+const backFromStudy = document.querySelector("#back-from-study");
 let contextDeck = null;
 let settingsDeckSlug = null;
 let currentDeckSlug = null;
 let currentDeckName = null;
 let activeInsertIndex = null;
 let contextCardId = null;
+let studyCards = [];
+let studyStates = {};
+let studyIndex = 0;
+let studyRevealed = false;
+let studySettings = DEFAULT_DECK_SETTINGS;
 const pendingPastedImages = new WeakMap();
 
 const DEFAULT_DECK_SETTINGS = Object.freeze({
-  order: "frequency",
   showFirst: "random",
   answerMode: "front-for-back",
   srsEnabled: true,
@@ -56,7 +64,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=15").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=17").catch(() => {}));
 }
 
 function showModal() {
@@ -89,7 +97,6 @@ function settingsFromForm() {
   const shiftSlider = Number(data.get("shiftC"));
   const shiftC = -(Number.isFinite(shiftSlider) ? shiftSlider : -DEFAULT_DECK_SETTINGS.shiftC);
   return {
-    order: String(data.get("order") || DEFAULT_DECK_SETTINGS.order),
     showFirst: String(data.get("showFirst") || DEFAULT_DECK_SETTINGS.showFirst),
     answerMode: String(data.get("answerMode") || DEFAULT_DECK_SETTINGS.answerMode),
     srsEnabled: data.get("srsEnabled") === "on",
@@ -108,7 +115,7 @@ function settingsFromForm() {
 function fillSettingsForm(settings) {
   const value = { ...DEFAULT_DECK_SETTINGS, ...(settings || {}) };
   for (const [name, field] of Object.entries({
-    order: "#settings-order", showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
+    showFirst: "#settings-show-first", answerMode: "#settings-answer-mode",
     pTarget: "#settings-p-target", lambdaStat: "#settings-lambda", lrLogK: "#settings-lr",
     batchSize: "#settings-batch", qCeil100: "#settings-q-ceil", minIntervalMinutes: "#settings-min-interval",
   })) document.querySelector(field).value = value[name];
@@ -342,7 +349,7 @@ function renderCards(cards) {
       if (activeInsertIndex === index) parts.push(cardFormTemplate(index));
       if (index === cards.length) break;
       const card = cards[index];
-      parts.push(`<article class="card-item" data-card-id="${escapeHtml(card.id)}">
+      parts.push(`<article class="card-item" data-card-id="${escapeHtml(card.id)}"><button class="card-menu-trigger" type="button" aria-label="Действия карточки">⋮</button>
         <div class="card-face" data-toggle-card><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
         <div class="card-back" hidden><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
           <details class="card-settings"><summary>Настройки карточки</summary><p>Сначала: ${escapeHtml(card.showFirst || "настройки колоды")}; ответ: ${escapeHtml(card.answerMode || "настройки колоды")}</p></details>
@@ -393,6 +400,85 @@ function closeCardWorkspace() {
   cardWorkspace.hidden = true;
   deckList.hidden = false;
   document.querySelector(".topbar").hidden = false;
+}
+
+async function loadDeckSettingsForStudy(slug) {
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(`/trainer/decks/${slug}/deck.json`)}`);
+  if (!response.ok) return { ...DEFAULT_DECK_SETTINGS };
+  const deck = await response.json();
+  return { ...DEFAULT_DECK_SETTINGS, ...(deck.settings || {}) };
+}
+
+function buildStudyQueue(cards, states) {
+  const now = Date.now();
+  const due = cards.filter((card) => states[card.id]?.due <= now)
+    .sort((a, b) => states[a.id].due - states[b.id].due);
+  const fresh = cards.filter((card) => !states[card.id])
+    .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+  const future = cards.filter((card) => states[card.id] && states[card.id].due > now)
+    .sort((a, b) => states[a.id].due - states[b.id].due);
+  return [...due, ...fresh, ...future];
+}
+
+function renderStudyCard() {
+  const card = studyCards[studyIndex];
+  if (!card) {
+    studyCard.innerHTML = `<div class="study-empty">На сегодня карточек нет.</div>`;
+    return;
+  }
+  studyCard.innerHTML = `<div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
+    <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
+      <div class="study-grades">${[[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]].map(([quality, label]) => `<button type="button" data-study-quality="${quality}">${label}</button>`).join("")}</div>
+    </div>`;
+}
+
+async function openStudyWorkspace(slug, name) {
+  currentDeckSlug = slug;
+  currentDeckName = name || slug;
+  studyTitle.textContent = currentDeckName;
+  deckList.hidden = true;
+  document.querySelector(".topbar").hidden = true;
+  cardWorkspace.hidden = true;
+  studyWorkspace.hidden = false;
+  studyCard.innerHTML = `<div class="study-empty">Загрузка карточек…</div>`;
+  try {
+    const [cards, localState, settings] = await Promise.all([
+      loadCards(slug), TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug),
+    ]);
+    studyCards = cards;
+    studyStates = localState.cardStates || {};
+    studySettings = settings;
+    studyIndex = 0;
+    studyRevealed = false;
+    studyCards = buildStudyQueue(studyCards, studyStates);
+    renderStudyCard();
+  } catch (error) {
+    studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function closeStudyWorkspace() {
+  studyWorkspace.hidden = true;
+  deckList.hidden = false;
+  document.querySelector(".topbar").hidden = false;
+  currentDeckSlug = null;
+}
+
+async function gradeStudyCard(quality) {
+  const card = studyCards[studyIndex];
+  if (!card) return;
+  const settings = studySettings;
+  const now = Date.now();
+  const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
+  const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
+    shiftC: settings.shiftC,
+    minIntervalMinutes: settings.minIntervalMinutes,
+  });
+  studyStates[card.id] = result.newState;
+  await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
+  studyIndex += 1;
+  studyRevealed = false;
+  renderStudyCard();
 }
 
 function openCardContextMenu(cardId, x, y) {
@@ -619,6 +705,7 @@ settingsBackdrop.addEventListener("click", (event) => {
 settingsForm.addEventListener("submit", saveSettings);
 settingsForm.addEventListener("input", renderSrsChart);
 backToDecks.addEventListener("click", closeCardWorkspace);
+backFromStudy.addEventListener("click", closeStudyWorkspace);
 
 deckList.addEventListener("click", (event) => {
   if (event.target.closest(".menu-trigger")) return;
@@ -627,6 +714,14 @@ deckList.addEventListener("click", (event) => {
 });
 
 cardList.addEventListener("click", async (event) => {
+  const menuTrigger = event.target.closest(".card-menu-trigger");
+  if (menuTrigger) {
+    const item = menuTrigger.closest(".card-item");
+    const rect = menuTrigger.getBoundingClientRect();
+    openCardContextMenu(item.dataset.cardId, rect.left, rect.bottom + 6);
+    event.stopPropagation();
+    return;
+  }
   const insertButton = event.target.closest("[data-insert-card]");
   if (insertButton) {
     activeInsertIndex = Number(insertButton.dataset.insertCard);
@@ -708,6 +803,18 @@ cardList.addEventListener("click", async (event) => {
   renderCards(await loadCards(currentDeckSlug));
 });
 
+studyCard.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-study-reveal]")) {
+    studyRevealed = true;
+    renderStudyCard();
+    return;
+  }
+  const grade = event.target.closest("[data-study-quality]");
+  if (grade) {
+    try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
+  }
+});
+
 let deckCreationInProgress = false;
 
 async function submitDeck(event) {
@@ -717,7 +824,6 @@ async function submitDeck(event) {
   const name = String(formData.get("name") || "").trim();
   const description = String(formData.get("description") || "").trim();
   const settings = {
-    order: String(formData.get("order") || "frequency"),
     showFirst: String(formData.get("showFirst") || "random"),
     answerMode: String(formData.get("answerMode") || "front-for-back"),
   };
@@ -833,7 +939,13 @@ contextMenu.addEventListener("click", async (event) => {
     if (slug) openSettings(slug);
     return;
   }
-  const labels = { study: "Обучение подключим позже.", delete: "Удаление подключим позже." };
+  if (action === "study") {
+    const slug = contextDeck;
+    closeContextMenu();
+    if (slug) openStudyWorkspace(slug, slug);
+    return;
+  }
+  const labels = { delete: "Удаление подключим позже." };
   showToast(labels[action]);
   closeContextMenu();
 });
@@ -842,6 +954,8 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     hideModal();
     closeContextMenu();
+    closeCardContextMenu();
+    if (!studyWorkspace.hidden) closeStudyWorkspace();
   }
 });
 

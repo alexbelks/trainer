@@ -67,6 +67,7 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .toast { position: fixed; right: 18px; bottom: 18px; padding: 12px 16px; border-radius: 12px; color: #fff; background: #2e2840; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s; }
 .toast.visible { opacity: 1; transform: translateY(0); }
 .card-workspace[hidden] { display: none; }
+.study-workspace[hidden] { display: none; }
 .workspace-header { display: flex; align-items: center; gap: 18px; margin-bottom: 24px; }
 .workspace-header h2 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.2rem); }
 .workspace-header .eyebrow { margin-bottom: 4px; }
@@ -102,4 +103,18 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .inline-card-form .settings-grid { margin-top: 4px; }
 .inline-card-form .settings-grid label { margin-top: 10px; }
 .card-empty { padding: 28px 20px; border: 1px dashed #c9b9ee; border-radius: 18px; color: #716b80; text-align: center; background: #ffffff99; }
+.card-menu-trigger { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 12px; color: #5d4c82; background: #f0ebfb; font-size: 1.4rem; }
+.card-item { position: relative; }
+.study-card { min-height: 260px; padding: 28px; border: 1px solid #ded5f2; border-radius: 22px; background: #fff; box-shadow: 0 12px 30px #46307812; }
+.study-card-face { min-height: 160px; padding: 18px 4px; cursor: pointer; }
+.study-card-face .card-face-text { font-size: clamp(1.5rem, 5vw, 2.4rem); }
+.study-card-answer { margin-top: 18px; padding-top: 18px; border-top: 1px solid #eee8fa; }
+.study-card-answer[hidden] { display: none; }
+.study-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 22px; }
+.study-grades button { min-height: 58px; border: 0; border-radius: 12px; color: #fff; font-weight: 750; }
+.study-grades button:nth-child(1) { background: #b3261e; }
+.study-grades button:nth-child(2) { background: #b26a00; }
+.study-grades button:nth-child(3) { background: #47723d; }
+.study-grades button:nth-child(4) { background: #276749; }
+.study-empty { padding: 40px 20px; color: #716b80; text-align: center; }
 @media (max-width: 640px) { .shell { padding-top: 28px; } .topbar { display: block; } .topbar .primary-button { width: 100%; margin-top: 20px; } .settings-grid { grid-template-columns: 1fr; } }
