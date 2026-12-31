@@ -74,7 +74,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=59").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=60").catch(() => {}));
 }
 
 function showModal() {
@@ -556,6 +556,40 @@ async function loadDeckSettingsForStudy(slug) {
   return { ...DEFAULT_DECK_SETTINGS, ...(deck.settings || {}) };
 }
 
+function studyStatePath(slug) {
+  return `/trainer/decks/${slug}/study-state.json`;
+}
+
+async function loadRemoteStudyState(slug) {
+  try {
+    const response = await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`);
+    if (!response.ok) return {};
+    const value = await response.json().catch(() => ({}));
+    return value && typeof value.cardStates === "object" ? value.cardStates : {};
+  } catch {
+    return {};
+  }
+}
+
+function mergeStudyStates(localStates, remoteStates) {
+  const merged = { ...remoteStates };
+  for (const [id, local] of Object.entries(localStates || {})) {
+    const remote = merged[id];
+    const localLast = Number(local?.last) || 0;
+    const remoteLast = Number(remote?.last) || 0;
+    if (!remote || localLast >= remoteLast) merged[id] = local;
+  }
+  return merged;
+}
+
+async function saveRemoteStudyState(slug, cardStates) {
+  await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cardStates, updatedAt: Date.now() }),
+  });
+}
+
 function buildStudyQueue(cards, states) {
   const now = Date.now();
   const due = cards.filter((card) => states[card.id]?.due <= now)
@@ -670,9 +704,12 @@ function renderStudyCard() {
 function effectiveStudyAnswerMode(card) {
   const settings = studySettings || DEFAULT_DECK_SETTINGS;
   const raw = card.answerMode || settings.answerMode || "front-for-back";
-  if (["back-for-front", "back", "back-only", "reverse"].includes(raw)) return "back-for-front";
+  if (["back-for-front", "back", "back-only", "reverse", "back-only-input"].includes(raw)) return "back-for-front";
   if (["both", "random", "always-input"].includes(raw)) return "both";
-  if (["none", "cards"].includes(raw)) return "none";
+  // Старый режим `none` больше не используется в v2: режим ввода по умолчанию
+  // должен оставаться доступным для лицевой стороны.
+  if (raw === "cards") return "none";
+  if (raw === "none") return "front-for-back";
   return "front-for-back";
 }
 
@@ -806,10 +843,11 @@ async function openStudyWorkspace(slug, name) {
   studyWorkspace.hidden = false;
   studyCard.innerHTML = `<div class="study-empty">Загрузка карточек…</div>`;
   try {
-    const [localState, settings] = await Promise.all([
-      TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug),
+    const [localState, settings, remoteStates] = await Promise.all([
+      TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug), loadRemoteStudyState(slug),
     ]);
-    studyStates = localState.cardStates || {};
+    studyStates = mergeStudyStates(localState.cardStates || {}, remoteStates);
+    await TrainerSyncState.set(slug, { cardStates: studyStates });
     studySettings = settings;
     const now = Date.now();
     const dueIds = Object.entries(studyStates)
@@ -866,6 +904,7 @@ async function gradeStudyCard(quality) {
   });
   studyStates[card.id] = result.newState;
   await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
+  saveRemoteStudyState(currentDeckSlug, studyStates).catch(() => {});
   studyCards.shift();
   await refreshStudyQueue();
   studyRevealed = false;
