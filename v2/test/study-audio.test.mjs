@@ -29,12 +29,17 @@ function fixture({ enabled = true, fail = false } = {}) {
     end() { this.ended = true; this.listeners.get("ended")?.(); }
   }
   const context = vm.createContext({
-    studyAudioRequest: 0, activeStudyAudio: null, studySession: 1, currentDeckSlug: "test",
+    studyAudioRequest: 0, studySession: 1, currentDeckSlug: "test",
     studyCards: [card], studyAnswerSubmitting: false, studyAnswerFeedback: "", studyPendingQuality: null,
     studyGradeInProgress: false, studyRevealed: false, studyDirection: "front", studyAnswerStartedAt: Date.now(),
     studyWorkspace: { hidden: false }, document: { addEventListener: (name, callback) => { documentHandlers[name] = callback; } },
     studyCard: { addEventListener: (name, callback) => { handlers[name] = callback; }, querySelector: () => null, querySelectorAll: () => buttons },
     Audio: FakeAudio,
+    TrainerAudio: {
+      active: null,
+      async play() { const audio = new FakeAudio(); this.active = audio; await audio.play(); },
+      stop() { if (this.active && !this.active.paused) this.active.pause(); this.active = null; },
+    },
     fetch: async () => ({ ok: true, json: async () => ({ audioPath: "/audio.wav" }) }),
     renderStudyCard() {}, attachStudyAudioButtons() {},
     showToast: (message) => messages.push(message),

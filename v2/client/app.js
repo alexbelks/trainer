@@ -44,7 +44,6 @@ let studyGradeInProgress = false;
 let studySession = 0;
 let studyAudioKey = "";
 let studyAudioRequest = 0;
-let activeStudyAudio = null;
 let studySettings = null;
 let visibleCards = [];
 let cardsHasMore = false;
@@ -80,7 +79,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=66").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=67").catch(() => {}));
 }
 
 function showModal() {
@@ -452,7 +451,7 @@ function attachAudioButtons() {
       button.title = "Озвучить";
       button.addEventListener("click", (event) => {
         event.stopPropagation();
-        playCardAudio(item.dataset.cardId, side, button).catch((error) => showToast(error.message));
+        playCardAudio(item.dataset.cardId, side, button).catch((error) => showToast(audioErrorMessage(error)));
       });
       container.querySelector(".card-face-label")?.append(button);
     });
@@ -478,7 +477,7 @@ async function playCardAudio(cardId, side, button) {
       audioPath = result.audioPath;
       visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, [audioField]: audioPath, [sourceHashField]: result.card?.[sourceHashField] } : item);
     }
-    await new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`).play();
+    await TrainerAudio.play(`/api/v2/files?path=${encodeURIComponent(audioPath)}`);
   } finally {
     button.disabled = false;
   }
@@ -628,9 +627,13 @@ function buildStudyQueue(cards, states) {
 
 function stopStudyAudio() {
   studyAudioRequest += 1;
-  const audio = activeStudyAudio;
-  activeStudyAudio = null;
-  if (audio && !audio.paused) audio.pause();
+  TrainerAudio.stop();
+}
+
+function audioErrorMessage(error) {
+  return error?.name === "NotAllowedError"
+    ? "Коснитесь экрана и нажмите на динамик ещё раз"
+    : error?.message || "Не удалось воспроизвести озвучку";
 }
 
 async function playStudyAudio(card, side) {
@@ -652,13 +655,7 @@ async function playStudyAudio(card, side) {
     Object.assign(card, { [audioField]: audioPath, [sourceHashField]: result.card?.[sourceHashField] });
   }
   if (session !== studySession || requestId !== studyAudioRequest || studyCards[0]?.id !== card.id) return false;
-  const audio = new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`);
-  activeStudyAudio = audio;
-  audio.addEventListener("ended", () => { if (activeStudyAudio === audio) activeStudyAudio = null; }, { once: true });
-  try { await audio.play(); } catch (error) {
-    if (activeStudyAudio === audio) activeStudyAudio = null;
-    throw error;
-  }
+  await TrainerAudio.play(`/api/v2/files?path=${encodeURIComponent(audioPath)}`);
   return true;
 }
 
@@ -669,7 +666,10 @@ function maybePlayStudyAudio(card, side) {
   const key = `${card.id}:${side}`;
   if (studyAudioKey === key) return;
   studyAudioKey = key;
-  playStudyAudio(card, side).catch(() => {});
+  const session = studySession;
+  playStudyAudio(card, side).catch((error) => {
+    if (session === studySession && studyCards[0]?.id === card.id) showToast(audioErrorMessage(error));
+  });
 }
 
 async function refreshStudyQueue() {
@@ -1450,7 +1450,7 @@ studyCard.addEventListener("click", async (event) => {
   const audioButton = event.target.closest("[data-study-audio]");
   if (audioButton) {
     event.stopPropagation();
-    try { await playStudyAudio(studyCards[0], audioButton.dataset.studyAudio); } catch (error) { showToast(error.message); }
+    try { await playStudyAudio(studyCards[0], audioButton.dataset.studyAudio); } catch (error) { showToast(audioErrorMessage(error)); }
     return;
   }
   const grade = event.target.closest("[data-study-quality]");
@@ -1487,7 +1487,7 @@ async function completeTypedStudyAnswer(card, quality, answerSide) {
   if (enabled) {
     playStudyAudio(card, answerSide).catch((error) => {
       if (session === studySession && studyCards[0]?.id === card.id) {
-        showToast(`Не удалось воспроизвести озвучку: ${error.message}`);
+        showToast(audioErrorMessage(error));
       }
     });
   }
