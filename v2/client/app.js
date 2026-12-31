@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=54").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=55").catch(() => {}));
 }
 
 function showModal() {
@@ -388,10 +388,10 @@ function cardFormTemplate(index) {
       <label>Обратная сторона<textarea name="back" required placeholder="Перевод, ответ или теория"></textarea></label>
       <div class="settings-grid">
         <label>Показывать сначала<select name="showFirst">
-          <option value="random">Случайную сторону</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
+          <option value="deck" selected>Как в колоде</option><option value="random">Оба варианта случайно</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
         </select></label>
         <label>Способ ответа<select name="answerMode">
-          <option value="front-for-back">Вводить ответ для обратной стороны</option><option value="back-for-front">Вводить ответ для лицевой стороны</option><option value="none">Без ввода ответа</option>
+          <option value="deck" selected>Как в колоде</option><option value="front-for-back">Вводить ответ для обратной стороны</option><option value="back-for-front">Вводить ответ для лицевой стороны</option><option value="both">Случайное направление</option>
         </select></label>
       </div>
       <label class="toggle-row"><input name="srsEnabled" type="checkbox" checked> Использовать интервальные повторения</label>
@@ -482,10 +482,10 @@ function cardEditTemplate(card) {
     <label>Обратная сторона<textarea name="back" required>${escapeHtml(card.back || "")}</textarea></label>
     <div class="settings-grid">
       <label>Показывать сначала<select name="showFirst">
-        <option value="random" ${card.showFirst === "random" ? "selected" : ""}>Оба варианта случайно</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
+        <option value="deck" ${!card.showFirst || card.showFirst === "deck" ? "selected" : ""}>Как в колоде</option><option value="random" ${card.showFirst === "random" ? "selected" : ""}>Оба варианта случайно</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
       </select></label>
       <label>Способ ответа<select name="answerMode">
-        <option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Случайное направление</option>
+        <option value="deck" ${!card.answerMode || card.answerMode === "deck" ? "selected" : ""}>Как в колоде</option><option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Случайное направление</option>
       </select></label>
     </div>
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
@@ -664,16 +664,15 @@ async function saveStudyCardEdit(formElement) {
   if (!front || !back) throw new Error("Заполните обе стороны карточки");
   const path = current.path || cardPath(currentDeckSlug, cardId);
   const { path: ignoredPath, ...payload } = current;
-  const updated = {
+  let updated = {
     ...payload,
     front,
     back,
-    showFirst: String(data.get("showFirst") || "random"),
-    answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
     speakFront: data.get("speakFront") === "on",
     speakBack: data.get("speakBack") === "on",
   };
+  updated = applyCardDeckSettings(updated, data);
   if (updated.front !== current.front) {
     delete updated.audioFront;
     delete updated.audioFrontSourceHash;
@@ -893,6 +892,16 @@ async function deleteCard(cardId) {
   showToast("Карточка удалена.");
 }
 
+function applyCardDeckSettings(target, data) {
+  const result = { ...target };
+  for (const field of ["showFirst", "answerMode"]) {
+    const value = String(data.get(field) || "deck");
+    if (value === "deck") delete result[field];
+    else result[field] = value;
+  }
+  return result;
+}
+
 async function saveNewCard(formElement) {
   const data = new FormData(formElement);
   const front = String(data.get("front") || "").trim();
@@ -906,15 +915,14 @@ async function saveNewCard(formElement) {
     existingCards = await normalizeCardPositions(existingCards);
     position = midpointPosition(existingCards, insertIndex);
   }
-  const card = {
+  let card = {
     id, front, back,
     position,
-    showFirst: String(data.get("showFirst") || "random"),
-    answerMode: String(data.get("answerMode") || "front-for-back"),
     srsEnabled: data.get("srsEnabled") === "on",
     speakFront: data.get("speakFront") === "on",
     speakBack: data.get("speakBack") === "on",
   };
+  card = applyCardDeckSettings(card, data);
   const pendingImages = pendingPastedImages.get(formElement) || [];
   for (let index = 0; index < pendingImages.length; index += 1) {
     const imageMarkdown = await uploadCardImage(currentDeckSlug, id, pendingImages[index]);
@@ -1186,13 +1194,21 @@ cardList.addEventListener("submit", async (event) => {
   let back = String(data.get("back") || "").trim();
   const imageMarkdown = await uploadCardImage(currentDeckSlug, cardId, data.get("image"));
   if (imageMarkdown) back = `${back}${back ? "\n\n" : ""}${imageMarkdown}`;
+  const updatedFields = applyCardDeckSettings({
+    ...payload,
+    front: String(data.get("front") || "").trim(),
+    back,
+    srsEnabled: data.get("srsEnabled") === "on",
+    speakFront: data.get("speakFront") === "on",
+    speakBack: data.get("speakBack") === "on",
+  }, data);
   const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on", speakFront: data.get("speakFront") === "on", speakBack: data.get("speakBack") === "on" }),
+    body: JSON.stringify(updatedFields),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
-  const updated = { ...current, ...payload, front: String(data.get("front") || "").trim(), back, showFirst: String(data.get("showFirst") || "random"), answerMode: String(data.get("answerMode") || "front-for-back"), srsEnabled: data.get("srsEnabled") === "on", speakFront: data.get("speakFront") === "on", speakBack: data.get("speakBack") === "on" };
+  const updated = { ...current, ...updatedFields };
   if (updated.front !== current.front) delete updated.audioFront;
   if (updated.back !== current.back) delete updated.audioBack;
   visibleCards = visibleCards.map((item) => item.id === cardId ? updated : item);
