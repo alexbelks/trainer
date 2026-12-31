@@ -36,6 +36,8 @@ let studyCards = [];
 let studyStates = {};
 let studyRevealed = false;
 let studyDirection = "front";
+let studyAnswerStartedAt = 0;
+let studyAnswerSubmitting = false;
 let studyAudioKey = "";
 let studySettings = null;
 let visibleCards = [];
@@ -72,7 +74,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=56").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=58").catch(() => {}));
 }
 
 function showModal() {
@@ -392,7 +394,7 @@ function cardFormTemplate(index) {
           <option value="deck" selected>Как в колоде</option><option value="random">Оба варианта случайно</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
         </select></label>
         <label>Способ ответа<select name="answerMode">
-          <option value="deck" selected>Как в колоде</option><option value="front-for-back">Вводить ответ для обратной стороны</option><option value="back-for-front">Вводить ответ для лицевой стороны</option><option value="both">Случайное направление</option>
+          <option value="deck" selected>Как в колоде</option><option value="front-for-back">Вводить при показе лицевой стороны</option><option value="back-for-front">Вводить при показе обратной стороны</option><option value="both">Вводить в обоих направлениях</option>
         </select></label>
       </div>
       <label class="toggle-row"><input name="srsEnabled" type="checkbox" checked> Использовать интервальные повторения</label>
@@ -486,7 +488,7 @@ function cardEditTemplate(card) {
         <option value="deck" ${!card.showFirst || card.showFirst === "deck" ? "selected" : ""}>Как в колоде</option><option value="random" ${card.showFirst === "random" ? "selected" : ""}>Оба варианта случайно</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
       </select></label>
       <label>Способ ответа<select name="answerMode">
-        <option value="deck" ${!card.answerMode || card.answerMode === "deck" ? "selected" : ""}>Как в колоде</option><option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Случайное направление</option>
+        <option value="deck" ${!card.answerMode || card.answerMode === "deck" ? "selected" : ""}>Как в колоде</option><option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить при показе лицевой стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить при показе обратной стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Вводить в обоих направлениях</option>
       </select></label>
     </div>
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
@@ -639,8 +641,13 @@ function renderStudyCard() {
   const answerText = card[answerSide] || "";
   const answerLabel = answerSide === "back" ? "Обратная сторона" : "Лицевая сторона";
   const answerPrompt = answerSide === "back" ? "Введите английское слово" : "Введите ответ";
-  const answerInput = !studyRevealed && answerMode !== "none"
-    ? `<form class="study-answer-form" data-study-answer-form><label for="study-answer-input">${answerPrompt}</label><input id="study-answer-input" name="answer" type="text" autocomplete="off" placeholder="Ваш ответ"><button class="secondary-button" type="submit">Показать ответ</button></form>`
+  const inputAllowed = !studyRevealed && (
+    (answerMode === "front-for-back" && promptSide === "front")
+    || (answerMode === "back-for-front" && promptSide === "back")
+    || answerMode === "both"
+  );
+  const answerInput = inputAllowed
+    ? `<form class="study-answer-form" data-study-answer-form><label for="study-answer-input">${answerPrompt}</label><input id="study-answer-input" data-study-answer-input name="answer" type="text" autocomplete="off" placeholder="Ваш ответ"><button class="secondary-button" type="submit">Показать ответ</button></form>`
     : "";
   const gradeOptions = [[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]];
   const intervalFor = (quality) => {
@@ -668,6 +675,52 @@ function chooseStudyDirection(card) {
   const showFirst = card.showFirst || settings.showFirst || "random";
   if (showFirst === "front" || showFirst === "back") return showFirst;
   return Math.random() < 0.5 ? "front" : "back";
+}
+
+function normalizeStudyAnswer(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/[^\p{L}\p{N}' -]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function studyAnswerCandidates(value) {
+  const plain = String(value || "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\/[^/\n]{1,40}\//g, " ")
+    .replace(/[*_`~]/g, " ");
+  const candidates = plain
+    .split(/[,;|\n]+/)
+    .map((part) => normalizeStudyAnswer(part))
+    .filter(Boolean);
+  return [...new Set(candidates)];
+}
+
+const STUDY_TIMING_STORAGE_KEY = "trainer-v2-study-timing";
+
+function studyTimingKey(direction, answerLength) {
+  const bucket = answerLength <= 4 ? "short" : answerLength <= 8 ? "medium" : "long";
+  return `${direction}:${bucket}`;
+}
+
+function studyAnswerQuality(responseMs, answerLength, direction) {
+  let timing = {};
+  try { timing = JSON.parse(localStorage.getItem(STUDY_TIMING_STORAGE_KEY) || "{}"); } catch { timing = {}; }
+  const key = studyTimingKey(direction, answerLength);
+  const samples = Array.isArray(timing[key]) ? timing[key].filter(Number.isFinite) : [];
+  const sorted = [...samples].sort((a, b) => a - b);
+  const median = sorted.length
+    ? sorted[Math.floor(sorted.length / 2)]
+    : 1200 + Math.max(1, answerLength) * 450;
+  const baseline = sorted.length >= 5 ? median : 1200 + Math.max(1, answerLength) * 450;
+  timing[key] = [...samples, responseMs].slice(-20);
+  try { localStorage.setItem(STUDY_TIMING_STORAGE_KEY, JSON.stringify(timing)); } catch {}
+  if (responseMs <= baseline * 0.75) return 1;
+  if (responseMs > baseline * 1.5) return 0.5;
+  return 0.75;
 }
 
 function renderStudyCardEditor(card) {
@@ -775,6 +828,8 @@ async function openStudyWorkspace(slug, name) {
     studyCards = [...dueCards, ...freshCards];
     studyRevealed = false;
     studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
+    studyAnswerStartedAt = Date.now();
+    studyAnswerSubmitting = false;
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
@@ -806,6 +861,8 @@ async function gradeStudyCard(quality) {
   await refreshStudyQueue();
   studyRevealed = false;
   studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
+  studyAnswerStartedAt = Date.now();
+  studyAnswerSubmitting = false;
   studyAudioKey = "";
   renderStudyCard();
   attachStudyAudioButtons();
@@ -1272,6 +1329,27 @@ studyCard.addEventListener("click", async (event) => {
   const grade = event.target.closest("[data-study-quality]");
   if (grade) {
     try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
+  }
+});
+
+studyCard.addEventListener("input", async (event) => {
+  const input = event.target.closest("[data-study-answer-input]");
+  if (!input || studyAnswerSubmitting || studyRevealed) return;
+  const card = studyCards[0];
+  if (!card) return;
+  const answerSide = studyDirection === "front" ? "back" : "front";
+  const typed = normalizeStudyAnswer(input.value);
+  if (!typed) return;
+  const candidates = studyAnswerCandidates(card[answerSide]);
+  if (!candidates.includes(typed)) return;
+  studyAnswerSubmitting = true;
+  const responseMs = Math.max(0, Date.now() - studyAnswerStartedAt);
+  const quality = studyAnswerQuality(responseMs, typed.length, studyDirection);
+  try {
+    await gradeStudyCard(quality);
+  } catch (error) {
+    studyAnswerSubmitting = false;
+    showToast(error.message);
   }
 });
 
