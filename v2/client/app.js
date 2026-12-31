@@ -74,7 +74,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=58").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=59").catch(() => {}));
 }
 
 function showModal() {
@@ -634,7 +634,7 @@ function renderStudyCard() {
   const debugSettings = studySettings || DEFAULT_DECK_SETTINGS;
   const debugState = studyStates[card.id] || SRS.defaultState(debugNow);
   const debugProbability = predictedStudyProbability(debugState, debugSettings, debugNow);
-  const answerMode = card.answerMode || debugSettings.answerMode || "front-for-back";
+  const answerMode = effectiveStudyAnswerMode(card);
   const promptSide = studyDirection === "back" ? "back" : "front";
   const answerSide = promptSide === "front" ? "back" : "front";
   const promptText = card[promptSide] || "";
@@ -667,9 +667,18 @@ function renderStudyCard() {
     </div>`;
 }
 
+function effectiveStudyAnswerMode(card) {
+  const settings = studySettings || DEFAULT_DECK_SETTINGS;
+  const raw = card.answerMode || settings.answerMode || "front-for-back";
+  if (["back-for-front", "back", "back-only", "reverse"].includes(raw)) return "back-for-front";
+  if (["both", "random", "always-input"].includes(raw)) return "both";
+  if (["none", "cards"].includes(raw)) return "none";
+  return "front-for-back";
+}
+
 function chooseStudyDirection(card) {
   const settings = studySettings || DEFAULT_DECK_SETTINGS;
-  const mode = card.answerMode || settings.answerMode || "front-for-back";
+  const mode = effectiveStudyAnswerMode(card);
   if (mode === "front-for-back") return "front";
   if (mode === "back-for-front") return "back";
   const showFirst = card.showFirst || settings.showFirst || "random";
