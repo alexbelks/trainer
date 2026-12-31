@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=52").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=53").catch(() => {}));
 }
 
 function showModal() {
@@ -627,6 +627,10 @@ function renderStudyCard() {
     studyCard.innerHTML = `<div class="study-empty">На сегодня карточек нет.</div>`;
     return;
   }
+  const debugNow = Date.now();
+  const debugSettings = studySettings || DEFAULT_DECK_SETTINGS;
+  const debugState = studyStates[card.id] || SRS.defaultState(debugNow);
+  const debugProbability = predictedStudyProbability(debugState, debugSettings, debugNow);
   const gradeOptions = [[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]];
   const intervalFor = (quality) => {
     const now = Date.now();
@@ -637,7 +641,8 @@ function renderStudyCard() {
     });
     return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
   };
-  studyCard.innerHTML = `<div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
+  studyCard.innerHTML = `<div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
+    <div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
       <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
     </div>`;
