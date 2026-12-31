@@ -38,9 +38,12 @@ let studyRevealed = false;
 let studyDirection = "front";
 let studyAnswerStartedAt = 0;
 let studyAnswerSubmitting = false;
+let studyAnswerFeedback = "";
 let studyGradeInProgress = false;
 let studySession = 0;
 let studyAudioKey = "";
+let studyAudioRequest = 0;
+let activeStudyAudio = null;
 let studySettings = null;
 let visibleCards = [];
 let cardsHasMore = false;
@@ -76,7 +79,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=63").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=65").catch(() => {}));
 }
 
 function showModal() {
@@ -622,7 +625,17 @@ function buildStudyQueue(cards, states) {
   return [...due, ...fresh, ...future];
 }
 
-async function playStudyAudio(card, side) {
+function stopStudyAudio() {
+  studyAudioRequest += 1;
+  const audio = activeStudyAudio;
+  activeStudyAudio = null;
+  if (audio && !audio.paused) audio.pause();
+}
+
+async function playStudyAudio(card, side, { waitForEnd = false } = {}) {
+  stopStudyAudio();
+  const requestId = studyAudioRequest;
+  const session = studySession;
   const audioField = side === "front" ? "audioFront" : "audioBack";
   const sourceHashField = `${audioField}SourceHash`;
   let audioPath = card[audioField];
@@ -637,7 +650,34 @@ async function playStudyAudio(card, side) {
     audioPath = result.audioPath;
     Object.assign(card, { [audioField]: audioPath, [sourceHashField]: result.card?.[sourceHashField] });
   }
-  await new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`).play();
+  if (session !== studySession || requestId !== studyAudioRequest || studyCards[0]?.id !== card.id) return false;
+  const audio = new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`);
+  activeStudyAudio = audio;
+  if (!waitForEnd) {
+    audio.addEventListener("ended", () => { if (activeStudyAudio === audio) activeStudyAudio = null; }, { once: true });
+    try { await audio.play(); } catch (error) {
+      if (activeStudyAudio === audio) activeStudyAudio = null;
+      throw error;
+    }
+    return true;
+  }
+  return new Promise((resolve, reject) => {
+    const finish = (error, completed) => {
+      audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("error", onError);
+      if (activeStudyAudio === audio) activeStudyAudio = null;
+      if (error) reject(error);
+      else resolve(completed);
+    };
+    const onEnded = () => finish(null, true);
+    const onPause = () => finish(null, audio.ended);
+    const onError = () => finish(new Error("Не удалось воспроизвести озвучку"));
+    audio.addEventListener("ended", onEnded);
+    audio.addEventListener("pause", onPause);
+    audio.addEventListener("error", onError);
+    audio.play().catch((error) => finish(error));
+  });
 }
 
 function maybePlayStudyAudio(card, side) {
@@ -714,11 +754,11 @@ function renderStudyCard() {
     });
     return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
   };
-  studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку">⋮</button>
+  studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку" ${studyAnswerSubmitting ? "disabled" : ""}>⋮</button>
     <div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
     <div class="study-card-face" data-study-reveal><div class="card-face-label">${promptSide === "front" ? "Лицевая сторона" : "Обратная сторона"}</div><div class="card-face-text ${promptSide === "back" ? "markdown-body" : ""}">${promptSide === "back" ? renderMarkdown(promptText) : escapeHtml(promptText)}</div>${answerInput}</div>
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">${answerLabel}</div><div class="card-face-text ${answerSide === "back" ? "markdown-body" : ""}">${answerSide === "back" ? renderMarkdown(answerText) : escapeHtml(answerText)}</div>
-      <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
+      ${studyAnswerSubmitting ? `<p class="study-feedback${studyAnswerFeedback === "incorrect" ? " study-feedback-incorrect" : ""}" role="status">${studyAnswerFeedback === "incorrect" ? "Неверно" : "Верно!"}</p>` : `<div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>`}
     </div>`;
 }
 
@@ -854,6 +894,7 @@ function attachStudyAudioButtons() {
     button.dataset.studyAudio = side;
     button.textContent = "🔊";
     button.title = "Озвучить сторону";
+    button.disabled = studyAnswerSubmitting;
     label.append(button);
   });
 }
@@ -921,6 +962,7 @@ async function openStudyWorkspace(slug, name) {
 }
 
 function closeStudyWorkspace() {
+  stopStudyAudio();
   studySession += 1;
   studyWorkspace.hidden = true;
   deckList.hidden = false;
@@ -1398,6 +1440,7 @@ cardList.addEventListener("click", async (event) => {
 });
 
 studyCard.addEventListener("click", async (event) => {
+  if (studyAnswerSubmitting) return;
   if (event.target.closest("[data-study-edit]")) {
     const card = studyCards[0];
     if (card) renderStudyCardEditor(card);
@@ -1428,8 +1471,28 @@ studyCard.addEventListener("click", async (event) => {
   }
 });
 
-studyCard.addEventListener("input", async (event) => {
-  const input = event.target.closest("[data-study-answer-input]");
+async function completeTypedStudyAnswer(card, quality, answerSide) {
+  const session = studySession;
+  stopStudyAudio();
+  studyRevealed = true;
+  renderStudyCard();
+  attachStudyAudioButtons();
+  let played = false;
+  const enabled = answerSide === "front" ? card.speakFront === true : card.speakBack === true;
+  if (enabled) {
+    try {
+      played = await playStudyAudio(card, answerSide, { waitForEnd: true });
+    } catch (error) {
+      showToast(`Не удалось воспроизвести озвучку: ${error.message}`);
+    }
+  }
+  if (session !== studySession || studyCards[0]?.id !== card.id) return;
+  if (!played) await new Promise((resolve) => setTimeout(resolve, 1500));
+  if (session !== studySession || studyCards[0]?.id !== card.id) return;
+  await gradeStudyCard(quality);
+}
+
+async function submitTypedStudyAnswer(input, allowIncorrect) {
   if (!input || studyAnswerSubmitting || studyRevealed) return;
   const card = studyCards[0];
   if (!card) return;
@@ -1437,16 +1500,33 @@ studyCard.addEventListener("input", async (event) => {
   const typed = normalizeStudyAnswer(input.value);
   if (!typed) return;
   const candidates = studyAnswerCandidates(card[answerSide]);
-  if (!candidates.includes(typed)) return;
+  const correct = candidates.includes(typed);
+  if (!correct && !allowIncorrect) return;
   studyAnswerSubmitting = true;
-  const responseMs = Math.max(0, Date.now() - studyAnswerStartedAt);
-  const quality = studyAnswerQuality(responseMs, typed.length, studyDirection);
+  studyAnswerFeedback = correct ? "correct" : "incorrect";
+  const quality = correct
+    ? studyAnswerQuality(Math.max(0, Date.now() - studyAnswerStartedAt), typed.length, studyDirection)
+    : 0;
   try {
-    await gradeStudyCard(quality);
+    await completeTypedStudyAnswer(card, quality, answerSide);
   } catch (error) {
     studyAnswerSubmitting = false;
+    renderStudyCard();
+    attachStudyAudioButtons();
     showToast(error.message);
   }
+}
+
+studyCard.addEventListener("input", (event) => {
+  if (event.isComposing) return;
+  submitTypedStudyAnswer(event.target.closest("[data-study-answer-input]"), false);
+});
+
+studyCard.addEventListener("keydown", (event) => {
+  const input = event.target.closest("[data-study-answer-input]");
+  if (!input || event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  submitTypedStudyAnswer(input, true);
 });
 
 studyCard.addEventListener("submit", (event) => {

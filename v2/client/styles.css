@@ -131,6 +131,8 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .study-answer-form button { justify-self: start; }
 .study-card-answer { margin-top: 18px; padding-top: 18px; border-top: 1px solid #eee8fa; }
 .study-card-answer[hidden] { display: none; }
+.study-feedback { margin: 20px 0 0; color: #47723d; font-weight: 750; }
+.study-feedback-incorrect { color: #b3261e; }
 .study-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 22px; }
 .study-grades button { min-height: 58px; border: 0; border-radius: 12px; color: #fff; font-weight: 750; }
 .study-grades button span, .study-grades button small { display: block; }
