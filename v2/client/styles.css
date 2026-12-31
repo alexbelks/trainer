@@ -119,6 +119,9 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .card-menu-trigger { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 12px; color: #5d4c82; background: #f0ebfb; font-size: 1.4rem; }
 .card-item { position: relative; }
 .study-card { min-height: 260px; padding: 28px; border: 1px solid #ded5f2; border-radius: 22px; background: #fff; box-shadow: 0 12px 30px #46307812; }
+.study-card { position: relative; }
+.study-card-menu { position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; border: 0; border-radius: 12px; color: #5d4c82; background: #f0ebfb; font-size: 1.4rem; cursor: pointer; }
+.study-card-menu:hover { background: #e7ddfa; }
 .study-debug { margin: -10px 0 4px; color: #806da4; font-size: .78rem; font-variant-numeric: tabular-nums; }
 .study-card-face { min-height: 160px; padding: 18px 4px; cursor: pointer; }
 .study-card-face .card-face-text { font-size: clamp(1.5rem, 5vw, 2.4rem); }

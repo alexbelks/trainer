@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=53").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=54").catch(() => {}));
 }
 
 function showModal() {
@@ -482,10 +482,10 @@ function cardEditTemplate(card) {
     <label>Обратная сторона<textarea name="back" required>${escapeHtml(card.back || "")}</textarea></label>
     <div class="settings-grid">
       <label>Показывать сначала<select name="showFirst">
-        <option value="random" ${card.showFirst === "random" ? "selected" : ""}>Случайную сторону</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
+        <option value="random" ${card.showFirst === "random" ? "selected" : ""}>Оба варианта случайно</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
       </select></label>
       <label>Способ ответа<select name="answerMode">
-        <option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="none" ${card.answerMode === "none" ? "selected" : ""}>Без ввода ответа</option>
+        <option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить ответ для обратной стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить ответ для лицевой стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Случайное направление</option>
       </select></label>
     </div>
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
@@ -641,11 +641,60 @@ function renderStudyCard() {
     });
     return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
   };
-  studyCard.innerHTML = `<div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
+  studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку">⋮</button>
+    <div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
     <div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
       <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
     </div>`;
+}
+
+function renderStudyCardEditor(card) {
+  studyCard.innerHTML = cardEditTemplate(card);
+  studyCard.querySelector("textarea")?.focus();
+}
+
+async function saveStudyCardEdit(formElement) {
+  const cardId = formElement.dataset.cardId;
+  const current = studyCards.find((item) => item.id === cardId) || await getCardForAction(cardId);
+  if (!current) throw new Error("Карточка не найдена");
+  const data = new FormData(formElement);
+  const front = String(data.get("front") || "").trim();
+  const back = String(data.get("back") || "").trim();
+  if (!front || !back) throw new Error("Заполните обе стороны карточки");
+  const path = current.path || cardPath(currentDeckSlug, cardId);
+  const { path: ignoredPath, ...payload } = current;
+  const updated = {
+    ...payload,
+    front,
+    back,
+    showFirst: String(data.get("showFirst") || "random"),
+    answerMode: String(data.get("answerMode") || "front-for-back"),
+    srsEnabled: data.get("srsEnabled") === "on",
+    speakFront: data.get("speakFront") === "on",
+    speakBack: data.get("speakBack") === "on",
+  };
+  if (updated.front !== current.front) {
+    delete updated.audioFront;
+    delete updated.audioFrontSourceHash;
+  }
+  if (updated.back !== current.back) {
+    delete updated.audioBack;
+    delete updated.audioBackSourceHash;
+  }
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(path)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(updated),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
+  studyCards[0] = { ...current, ...updated, path };
+  visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, ...updated, path } : item);
+  studyAudioKey = "";
+  renderStudyCard();
+  attachStudyAudioButtons();
+  showToast("Карточка сохранена.");
 }
 
 function attachStudyAudioButtons() {
@@ -1157,6 +1206,16 @@ cardList.addEventListener("click", async (event) => {
 });
 
 studyCard.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-study-edit]")) {
+    const card = studyCards[0];
+    if (card) renderStudyCardEditor(card);
+    return;
+  }
+  if (event.target.closest("[data-cancel-card-edit]")) {
+    renderStudyCard();
+    attachStudyAudioButtons();
+    return;
+  }
   const audioButton = event.target.closest("[data-study-audio]");
   if (audioButton) {
     event.stopPropagation();
@@ -1173,6 +1232,20 @@ studyCard.addEventListener("click", async (event) => {
   const grade = event.target.closest("[data-study-quality]");
   if (grade) {
     try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
+  }
+});
+
+studyCard.addEventListener("submit", async (event) => {
+  const formElement = event.target.closest("[data-card-edit-form]");
+  if (!formElement) return;
+  event.preventDefault();
+  const submitButton = formElement.querySelector("button[type=submit]");
+  submitButton.disabled = true;
+  try {
+    await saveStudyCardEdit(formElement);
+  } catch (error) {
+    showToast(error.message);
+    submitButton.disabled = false;
   }
 });
 
