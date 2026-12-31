@@ -39,6 +39,7 @@ let studyDirection = "front";
 let studyAnswerStartedAt = 0;
 let studyAnswerSubmitting = false;
 let studyAnswerFeedback = "";
+let studyPendingQuality = null;
 let studyGradeInProgress = false;
 let studySession = 0;
 let studyAudioKey = "";
@@ -79,7 +80,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=65").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=66").catch(() => {}));
 }
 
 function showModal() {
@@ -632,7 +633,7 @@ function stopStudyAudio() {
   if (audio && !audio.paused) audio.pause();
 }
 
-async function playStudyAudio(card, side, { waitForEnd = false } = {}) {
+async function playStudyAudio(card, side) {
   stopStudyAudio();
   const requestId = studyAudioRequest;
   const session = studySession;
@@ -653,31 +654,12 @@ async function playStudyAudio(card, side, { waitForEnd = false } = {}) {
   if (session !== studySession || requestId !== studyAudioRequest || studyCards[0]?.id !== card.id) return false;
   const audio = new Audio(`/api/v2/files?path=${encodeURIComponent(audioPath)}`);
   activeStudyAudio = audio;
-  if (!waitForEnd) {
-    audio.addEventListener("ended", () => { if (activeStudyAudio === audio) activeStudyAudio = null; }, { once: true });
-    try { await audio.play(); } catch (error) {
-      if (activeStudyAudio === audio) activeStudyAudio = null;
-      throw error;
-    }
-    return true;
+  audio.addEventListener("ended", () => { if (activeStudyAudio === audio) activeStudyAudio = null; }, { once: true });
+  try { await audio.play(); } catch (error) {
+    if (activeStudyAudio === audio) activeStudyAudio = null;
+    throw error;
   }
-  return new Promise((resolve, reject) => {
-    const finish = (error, completed) => {
-      audio.removeEventListener("ended", onEnded);
-      audio.removeEventListener("pause", onPause);
-      audio.removeEventListener("error", onError);
-      if (activeStudyAudio === audio) activeStudyAudio = null;
-      if (error) reject(error);
-      else resolve(completed);
-    };
-    const onEnded = () => finish(null, true);
-    const onPause = () => finish(null, audio.ended);
-    const onError = () => finish(new Error("Не удалось воспроизвести озвучку"));
-    audio.addEventListener("ended", onEnded);
-    audio.addEventListener("pause", onPause);
-    audio.addEventListener("error", onError);
-    audio.play().catch((error) => finish(error));
-  });
+  return true;
 }
 
 function maybePlayStudyAudio(card, side) {
@@ -754,11 +736,14 @@ function renderStudyCard() {
     });
     return formatInterval(Math.max(0, (result.newState.due - now) / (24 * 60 * 60 * 1000)));
   };
-  studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку" ${studyAnswerSubmitting ? "disabled" : ""}>⋮</button>
+  const pending = studyPendingQuality !== null;
+  studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку">⋮</button>
     <div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
     <div class="study-card-face" data-study-reveal><div class="card-face-label">${promptSide === "front" ? "Лицевая сторона" : "Обратная сторона"}</div><div class="card-face-text ${promptSide === "back" ? "markdown-body" : ""}">${promptSide === "back" ? renderMarkdown(promptText) : escapeHtml(promptText)}</div>${answerInput}</div>
     <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">${answerLabel}</div><div class="card-face-text ${answerSide === "back" ? "markdown-body" : ""}">${answerSide === "back" ? renderMarkdown(answerText) : escapeHtml(answerText)}</div>
-      ${studyAnswerSubmitting ? `<p class="study-feedback${studyAnswerFeedback === "incorrect" ? " study-feedback-incorrect" : ""}" role="status">${studyAnswerFeedback === "incorrect" ? "Неверно" : "Верно!"}</p>` : `<div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>`}
+      ${pending ? `<p class="study-feedback${studyAnswerFeedback === "incorrect" ? " study-feedback-incorrect" : ""}" role="status">${studyAnswerFeedback === "incorrect" ? "Неверно" : "Верно!"}</p>` : ""}
+      <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"${pending ? ` aria-pressed="${quality === studyPendingQuality}"` : ""}><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
+      ${pending ? '<p class="study-continue-hint">Выберите оценку или нажмите в любом месте для продолжения</p>' : ""}
     </div>`;
 }
 
@@ -872,7 +857,13 @@ async function saveStudyCardEdit(formElement) {
   visibleCards = visibleCards.map((item) => item.id === cardId ? { ...updated, path } : item);
   if (directionChanged) {
     studyDirection = chooseStudyDirection(updated);
+  }
+  if (directionChanged || updated.front !== current.front || updated.back !== current.back
+    || effectiveStudyAnswerMode(current) !== effectiveStudyAnswerMode(updated)) {
+    stopStudyAudio();
+    studyPendingQuality = null;
     studyRevealed = false;
+    studyAnswerStartedAt = Date.now();
   }
   studyAudioKey = "";
   renderStudyCard();
@@ -894,13 +885,14 @@ function attachStudyAudioButtons() {
     button.dataset.studyAudio = side;
     button.textContent = "🔊";
     button.title = "Озвучить сторону";
-    button.disabled = studyAnswerSubmitting;
     label.append(button);
   });
 }
 
 async function openStudyWorkspace(slug, name) {
   studySession += 1;
+  studyPendingQuality = null;
+  studyAnswerSubmitting = false;
   currentDeckSlug = slug;
   currentDeckName = name || slug;
   studyTitle.textContent = currentDeckName;
@@ -952,6 +944,7 @@ async function openStudyWorkspace(slug, name) {
     studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
     studyAnswerStartedAt = Date.now();
     studyAnswerSubmitting = false;
+    studyPendingQuality = null;
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
@@ -973,6 +966,7 @@ function closeStudyWorkspace() {
 async function gradeStudyCard(quality) {
   const card = studyCards[0];
   if (!card || studyGradeInProgress) return;
+  stopStudyAudio();
   studyGradeInProgress = true;
   const session = studySession;
   const slug = currentDeckSlug;
@@ -998,6 +992,7 @@ async function gradeStudyCard(quality) {
     studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
     studyAnswerStartedAt = Date.now();
     studyAnswerSubmitting = false;
+    studyPendingQuality = null;
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
@@ -1458,39 +1453,52 @@ studyCard.addEventListener("click", async (event) => {
     try { await playStudyAudio(studyCards[0], audioButton.dataset.studyAudio); } catch (error) { showToast(error.message); }
     return;
   }
+  const grade = event.target.closest("[data-study-quality]");
+  if (grade) {
+    if (studyPendingQuality !== null) {
+      studyPendingQuality = Number(grade.dataset.studyQuality);
+      studyCard.querySelectorAll("[data-study-quality]").forEach((button) => {
+        button.setAttribute("aria-pressed", String(button === grade));
+      });
+    } else {
+      try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
+    }
+    return;
+  }
   if (event.target.closest("[data-study-reveal]")) {
+    if (studyPendingQuality !== null) return;
     studyRevealed = true;
     renderStudyCard();
     attachStudyAudioButtons();
     maybePlayStudyAudio(studyCards[0], studyDirection === "front" ? "back" : "front");
     return;
   }
-  const grade = event.target.closest("[data-study-quality]");
-  if (grade) {
-    try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
-  }
 });
 
 async function completeTypedStudyAnswer(card, quality, answerSide) {
   const session = studySession;
   stopStudyAudio();
+  studyPendingQuality = quality;
   studyRevealed = true;
+  studyAnswerSubmitting = false;
   renderStudyCard();
   attachStudyAudioButtons();
-  let played = false;
   const enabled = answerSide === "front" ? card.speakFront === true : card.speakBack === true;
   if (enabled) {
-    try {
-      played = await playStudyAudio(card, answerSide, { waitForEnd: true });
-    } catch (error) {
-      showToast(`Не удалось воспроизвести озвучку: ${error.message}`);
-    }
+    playStudyAudio(card, answerSide).catch((error) => {
+      if (session === studySession && studyCards[0]?.id === card.id) {
+        showToast(`Не удалось воспроизвести озвучку: ${error.message}`);
+      }
+    });
   }
-  if (session !== studySession || studyCards[0]?.id !== card.id) return;
-  if (!played) await new Promise((resolve) => setTimeout(resolve, 1500));
-  if (session !== studySession || studyCards[0]?.id !== card.id) return;
-  await gradeStudyCard(quality);
 }
+
+document.addEventListener("click", async (event) => {
+  if (studyWorkspace.hidden || studyPendingQuality === null || studyGradeInProgress) return;
+  if (studyCard.querySelector("[data-card-edit-form]")) return;
+  if (event.target.closest("button, a, input, textarea, select, [contenteditable]")) return;
+  try { await gradeStudyCard(studyPendingQuality); } catch (error) { showToast(error.message); }
+});
 
 async function submitTypedStudyAnswer(input, allowIncorrect) {
   if (!input || studyAnswerSubmitting || studyRevealed) return;

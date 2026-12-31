@@ -28,7 +28,7 @@ test("saving first-side changes immediately updates the study card and inheritan
     studyCards: [card], visibleCards: [card], studyDirection: "front", studyRevealed: true, studyAudioKey: "old", currentDeckSlug: "test",
     FormData: class { constructor(form) { return form.values; } },
     fetch: async (_url, request) => { saved = JSON.parse(request.body); return { ok: true, json: async () => ({}) }; },
-    renderStudyCard() {}, attachStudyAudioButtons() {}, showToast() {},
+    renderStudyCard() {}, attachStudyAudioButtons() {}, showToast() {}, stopStudyAudio() {},
   });
   vm.runInContext(directionCode + settingsCode + saveCode, context);
   const values = new Map([["front", "word"], ["back", "translation"], ["showFirst", "deck"], ["answerMode", "deck"]]);
