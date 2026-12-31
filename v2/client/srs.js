@@ -8,8 +8,7 @@
   const DAY = 24 * 60 * 60 * 1000;
   const EPSILON_DAYS = 1e-9;
   const D_MIN = 0.1;
-  const LOG_D_OUTLIER_SCALE = Math.log(10);
-  const Q_MIN = 0.03;
+  const RETENTION_FLOOR = 0.25;
 
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
@@ -40,26 +39,33 @@
   }
 
   function probabilityFromHalfLife(elapsedDays, halfLifeDays) {
-    if (halfLifeDays <= 0) return 0;
-    return Math.pow(2, -elapsedDays / halfLifeDays);
+    if (halfLifeDays <= 0) return RETENTION_FLOOR;
+    const decay = Math.pow(2, -elapsedDays / halfLifeDays);
+    return RETENTION_FLOOR + (1 - RETENTION_FLOOR) * decay;
+  }
+
+  // Минимальный интервал равен интервалу первой репетиции при d = 1.
+  // Он пересчитывается вместе с параметрами модели и pTarget.
+  function minimumIntervalDays(logK, pTarget, model = {}) {
+    const safeTarget = clamp(pTarget, 1e-4, 1 - 1e-4);
+    const { shiftC } = modelParameters(model);
+    return srsStrength(1, logK, safeTarget, shiftC) * log2(1 / safeTarget);
   }
 
   function intervalDaysForRepetition(n, d, logK, pTarget, model = {}) {
     const { shiftC } = modelParameters(model);
     const safeTarget = clamp(pTarget, 1e-4, 1 - 1e-4);
     const strength = srsStrength(n, logK, safeTarget, shiftC);
-    return (strength / Math.max(1e-6, d)) * log2(1 / safeTarget);
+    const intervalDays = (strength / Math.max(1e-6, d)) * log2(1 / safeTarget);
+    return Math.max(intervalDays, minimumIntervalDays(logK, safeTarget, model));
   }
 
   function smoothLog(oldValue, observedValue, lambda) {
     const safeOld = Math.max(Number(oldValue) || D_MIN, D_MIN);
     const safeObserved = Math.max(Number(observedValue) || D_MIN, D_MIN);
-    const logRatio = Math.log(safeObserved / safeOld);
-    const boundedLogRatio = LOG_D_OUTLIER_SCALE
-      * Math.tanh(logRatio / LOG_D_OUTLIER_SCALE);
     return Math.max(
       D_MIN,
-      safeOld * Math.exp((1 - lambda) * boundedLogRatio),
+      Math.exp(lambda * Math.log(safeOld) + (1 - lambda) * Math.log(safeObserved)),
     );
   }
 
@@ -98,12 +104,24 @@
     const pTarget = settings.pTarget;
 
     if (st.n === 0) {
-      const firstQuality = 0.75;
       const n = 1;
-      const d = 1;
-      const strength = srsStrength(n, logK, firstQuality, shiftC);
-      const halfLife = strength / d;
-      const intervalDays = halfLife * log2(1 / firstQuality);
+      const qualityCeiling = clamp(settings.qCeil100, 0.5, 0.99);
+      const quality = rawQuality >= 0.9999
+        ? qualityCeiling
+        : clamp(rawQuality, 1e-4, qualityCeiling);
+      // У новой карточки ещё нет elapsedDays, поэтому оцениваем d
+      // непосредственно по выбранному качеству. Чем выше качество,
+      // тем меньше d и тем длиннее следующий интервал.
+      const d = rawQuality <= 1e-4
+        ? 1
+        : Math.max(D_MIN, log2(1 / quality));
+      const strength = srsStrength(n, logK, pTarget, shiftC);
+      const intervalDays = rawQuality <= 1e-4
+        ? strength * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4))
+        : Math.max(
+          (strength / d) * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)),
+          minimumIntervalDays(logK, pTarget, { shiftC }),
+        );
       return {
         newState: {
           ...st,
@@ -123,8 +141,7 @@
       const d = 1;
       const n = 1;
       const strength = srsStrength(n, logK, pTarget, shiftC);
-      const halfLife = strength / Math.max(1e-6, d);
-      const intervalDays = halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4));
+      const intervalDays = strength * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4));
       return {
         newState: {
           ...st,
@@ -145,6 +162,31 @@
     const predictedHalfLife = predictedStrength / Math.max(1e-6, st.d);
     const predictedProbability = probabilityFromHalfLife(elapsedDays, predictedHalfLife);
 
+    // Если модель уже дошла до остаточного уровня, ответ ровно на 25%
+    // оставляет карточку на той же ступени: n и d не меняются.
+    if (
+      Math.abs(rawQuality - RETENTION_FLOOR) <= 1e-4
+      && predictedProbability <= RETENTION_FLOOR + 1e-4
+    ) {
+      const previousIntervalDays = Number.isFinite(st.due) && Number.isFinite(st.last)
+        && st.due > st.last
+        ? (st.due - st.last) / DAY
+        : intervalDaysForRepetition(st.n, st.d, logK, pTarget, { shiftC });
+      const intervalDays = Math.max(
+        previousIntervalDays,
+        minimumIntervalDays(logK, pTarget, { shiftC }),
+      );
+      return {
+        newState: {
+          ...st,
+          last: now,
+          due: now + intervalDays * DAY,
+          reps: st.reps + 1,
+        },
+        sample: null,
+      };
+    }
+
     const qualityCeiling = clamp(settings.qCeil100, 0.5, 0.99);
     const quality = rawQuality >= 0.9999 ? qualityCeiling : clamp(rawQuality, 1e-4, qualityCeiling);
     const k = Math.exp(logK);
@@ -156,7 +198,12 @@
     const strengthDerivativeShiftC = scale * logisticDerivative * k;
     const halfLifeDerivativeLogK = strengthDerivativeLogK / Math.max(1e-6, st.d);
     const halfLifeDerivativeShiftC = strengthDerivativeShiftC / Math.max(1e-6, st.d);
-    const probabilityDerivativeHalfLife = predictedProbability * (elapsedDays * LN2)
+    const retentionDecay = Math.max(
+      0,
+      (predictedProbability - RETENTION_FLOOR) / (1 - RETENTION_FLOOR),
+    );
+    const probabilityDerivativeHalfLife = (1 - RETENTION_FLOOR) * retentionDecay
+      * (elapsedDays * LN2)
       / Math.max(1e-12, predictedHalfLife * predictedHalfLife);
     const probabilityDerivativeLogK = probabilityDerivativeHalfLife * halfLifeDerivativeLogK;
     const probabilityDerivativeShiftC = probabilityDerivativeHalfLife * halfLifeDerivativeShiftC;
@@ -166,13 +213,31 @@
       gradShiftC: error * probabilityDerivativeShiftC,
     };
 
-    const observedForgetting = log2(1 / quality) / elapsedDays;
+    // Учитываем остаточную память: quality измеряется относительно
+    // диапазона [RETENTION_FLOOR, 1], а не относительно [0, 1].
+    const normalizedQuality = clamp(
+      (quality - RETENTION_FLOOR) / (1 - RETENTION_FLOOR),
+      1e-4,
+      1,
+    );
+    // После достижения остаточной памяти дальнейшее время не должно
+    // продолжать уменьшать d. Иначе очень старая карточка давала бы
+    // ложный огромный интервал после одного хорошего ответа.
+    const floorHorizonDays = predictedHalfLife * log2(1 / RETENTION_FLOOR);
+    const informativeElapsedDays = Math.min(
+      elapsedDays,
+      Math.max(EPSILON_DAYS, floorHorizonDays),
+    );
+    const observedForgetting = log2(1 / normalizedQuality) / informativeElapsedDays;
     const observedDifficulty = predictedStrength * observedForgetting;
     const d = smoothLog(st.d, observedDifficulty, clamp(settings.lambdaStat, 0, 0.999));
     const n = st.n + 1;
     const strength = srsStrength(n, logK, pTarget, shiftC);
     const halfLife = strength / Math.max(1e-6, d);
-    const intervalDays = halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4));
+    const intervalDays = Math.max(
+      halfLife * log2(1 / clamp(pTarget, 1e-4, 1 - 1e-4)),
+      minimumIntervalDays(logK, pTarget, { shiftC }),
+    );
 
     return {
       newState: {
@@ -201,7 +266,10 @@
       }
       const strength = srsStrength(state.n, logK, settings.pTarget, shiftC);
       const halfLife = strength / Math.max(1e-6, state.d);
-      const intervalDays = halfLife * log2(1 / clamp(settings.pTarget, 1e-4, 1 - 1e-4));
+      const intervalDays = Math.max(
+        halfLife * log2(1 / clamp(settings.pTarget, 1e-4, 1 - 1e-4)),
+        minimumIntervalDays(logK, settings.pTarget, { shiftC }),
+      );
       state.due = state.last + intervalDays * DAY;
     }
   }
@@ -238,6 +306,7 @@
     addGradientSample,
     defaultState,
     intervalDaysForRepetition,
+    minimumIntervalDays,
     maybeTrainK,
     normalizeState,
     probabilityFromHalfLife,
