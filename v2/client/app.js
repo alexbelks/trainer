@@ -71,7 +71,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=50").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=52").catch(() => {}));
 }
 
 function showModal() {
@@ -91,7 +91,11 @@ function showToast(message) {
 }
 
 function formatInterval(days) {
-  if (days < 1 / 24) return `${Math.max(1, Math.round(days * 24 * 60))} мин`;
+  if (days < 1 / 24 / 60) {
+    const seconds = Math.max(0, days * 24 * 60 * 60);
+    return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} с`;
+  }
+  if (days < 1 / 24) return `${Math.round(days * 24 * 60)} мин`;
   if (days < 1) return `${Math.round(days * 24)} ч`;
   if (days < 30) return `${Math.round(days)} дн`;
   return `${(days / 30).toFixed(1)} мес`;
@@ -102,6 +106,25 @@ function dueTimeMs(value) {
   if (Number.isFinite(numeric)) return numeric < 1e12 ? numeric * 1000 : numeric;
   const parsed = Date.parse(String(value || ""));
   return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
+function predictedStudyProbability(state, settings, now = Date.now()) {
+  if (!state || !Number(state.n)) return 1;
+  const logK = Math.log(Math.max(0.1, settings.k));
+  const strength = SRS.srsStrength(Number(state.n), logK, settings.pTarget, settings.shiftC);
+  const halfLife = strength / Math.max(1e-6, Number(state.d) || 1);
+  const last = dueTimeMs(state.last);
+  const elapsedDays = Number.isFinite(last)
+    ? Math.max(0, (now - last) / (24 * 60 * 60 * 1000))
+    : 0;
+  return SRS.probabilityFromHalfLife(elapsedDays, halfLife);
+}
+
+function compareStudyStates(left, right, settings, now) {
+  const probabilityDelta = predictedStudyProbability(left[1], settings, now)
+    - predictedStudyProbability(right[1], settings, now);
+  if (Math.abs(probabilityDelta) > 1e-12) return probabilityDelta;
+  return dueTimeMs(left[1]?.due) - dueTimeMs(right[1]?.due);
 }
 
 function settingsFromForm() {
@@ -571,9 +594,10 @@ function maybePlayStudyAudio(card, side) {
 
 async function refreshStudyQueue() {
   const now = Date.now();
+  const settings = studySettings || DEFAULT_DECK_SETTINGS;
   const dueIds = Object.entries(studyStates)
     .filter(([, state]) => dueTimeMs(state?.due) <= now)
-    .sort(([, left], [, right]) => dueTimeMs(left?.due) - dueTimeMs(right?.due))
+    .sort((left, right) => compareStudyStates(left, right, settings, now))
     .map(([id]) => id);
   const response = await fetch(`/api/v2/decks/${encodeURIComponent(currentDeckSlug)}/study-cards`, {
     method: "POST",
@@ -584,7 +608,14 @@ async function refreshStudyQueue() {
   const result = await response.json().catch(() => ({}));
   const incoming = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
   const dueSet = new Set(dueIds);
-  const dueCards = incoming.filter((card) => dueSet.has(card.id));
+  const dueCards = incoming
+    .filter((card) => dueSet.has(card.id))
+    .sort((left, right) => compareStudyStates(
+      [left.id, studyStates[left.id]],
+      [right.id, studyStates[right.id]],
+      settings,
+      now,
+    ));
   const remaining = studyCards.filter((card) => !dueSet.has(card.id));
   const fresh = incoming.filter((card) => !dueSet.has(card.id) && !remaining.some((item) => item.id === card.id));
   studyCards = [...dueCards, ...remaining, ...fresh];
@@ -647,7 +678,7 @@ async function openStudyWorkspace(slug, name) {
     const now = Date.now();
     const dueIds = Object.entries(studyStates)
       .filter(([, state]) => dueTimeMs(state?.due) <= now)
-      .sort(([, left], [, right]) => dueTimeMs(left?.due) - dueTimeMs(right?.due))
+      .sort((left, right) => compareStudyStates(left, right, studySettings, now))
       .map(([id]) => id);
     const response = await fetch(`/api/v2/decks/${encodeURIComponent(slug)}/study-cards`, {
       method: "POST",
@@ -656,7 +687,18 @@ async function openStudyWorkspace(slug, name) {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Не удалось загрузить карточки для обучения");
-    studyCards = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
+    const incoming = [...new Map((result.cards || []).map((card) => [card.id, card])).values()];
+    const dueSet = new Set(dueIds);
+    const dueCards = incoming
+      .filter((card) => dueSet.has(card.id))
+      .sort((left, right) => compareStudyStates(
+        [left.id, studyStates[left.id]],
+        [right.id, studyStates[right.id]],
+        studySettings,
+        now,
+      ));
+    const freshCards = incoming.filter((card) => !dueSet.has(card.id));
+    studyCards = [...dueCards, ...freshCards];
     studyRevealed = false;
     studyAudioKey = "";
     renderStudyCard();
