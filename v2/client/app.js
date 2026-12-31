@@ -35,6 +35,7 @@ let contextCardId = null;
 let studyCards = [];
 let studyStates = {};
 let studyRevealed = false;
+let studyDirection = "front";
 let studyAudioKey = "";
 let studySettings = null;
 let visibleCards = [];
@@ -71,7 +72,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=55").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=56").catch(() => {}));
 }
 
 function showModal() {
@@ -631,6 +632,16 @@ function renderStudyCard() {
   const debugSettings = studySettings || DEFAULT_DECK_SETTINGS;
   const debugState = studyStates[card.id] || SRS.defaultState(debugNow);
   const debugProbability = predictedStudyProbability(debugState, debugSettings, debugNow);
+  const answerMode = card.answerMode || debugSettings.answerMode || "front-for-back";
+  const promptSide = studyDirection === "back" ? "back" : "front";
+  const answerSide = promptSide === "front" ? "back" : "front";
+  const promptText = card[promptSide] || "";
+  const answerText = card[answerSide] || "";
+  const answerLabel = answerSide === "back" ? "Обратная сторона" : "Лицевая сторона";
+  const answerPrompt = answerSide === "back" ? "Введите английское слово" : "Введите ответ";
+  const answerInput = !studyRevealed && answerMode !== "none"
+    ? `<form class="study-answer-form" data-study-answer-form><label for="study-answer-input">${answerPrompt}</label><input id="study-answer-input" name="answer" type="text" autocomplete="off" placeholder="Ваш ответ"><button class="secondary-button" type="submit">Показать ответ</button></form>`
+    : "";
   const gradeOptions = [[0, "Не помню"], [.5, "Трудно"], [.75, "Помню"], [1, "Легко"]];
   const intervalFor = (quality) => {
     const now = Date.now();
@@ -643,10 +654,20 @@ function renderStudyCard() {
   };
   studyCard.innerHTML = `<button type="button" class="study-card-menu" data-study-edit title="Изменить карточку">⋮</button>
     <div class="study-debug">n = ${Number(debugState.n) || 0}, p = ${(debugProbability * 100).toFixed(1)}%</div>
-    <div class="study-card-face" data-study-reveal><div class="card-face-label">Лицевая сторона</div><p class="card-face-text">${escapeHtml(card.front || "")}</p></div>
-    <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">Обратная сторона</div><div class="card-face-text markdown-body">${renderMarkdown(card.back || "")}</div>
+    <div class="study-card-face" data-study-reveal><div class="card-face-label">${promptSide === "front" ? "Лицевая сторона" : "Обратная сторона"}</div><div class="card-face-text ${promptSide === "back" ? "markdown-body" : ""}">${promptSide === "back" ? renderMarkdown(promptText) : escapeHtml(promptText)}</div>${answerInput}</div>
+    <div class="study-card-answer" ${studyRevealed ? "" : "hidden"}><div class="card-face-label">${answerLabel}</div><div class="card-face-text ${answerSide === "back" ? "markdown-body" : ""}">${answerSide === "back" ? renderMarkdown(answerText) : escapeHtml(answerText)}</div>
       <div class="study-grades">${gradeOptions.map(([quality, label]) => `<button type="button" data-study-quality="${quality}"><span>${label}</span><small>${intervalFor(quality)}</small></button>`).join("")}</div>
     </div>`;
+}
+
+function chooseStudyDirection(card) {
+  const settings = studySettings || DEFAULT_DECK_SETTINGS;
+  const mode = card.answerMode || settings.answerMode || "front-for-back";
+  if (mode === "front-for-back") return "front";
+  if (mode === "back-for-front") return "back";
+  const showFirst = card.showFirst || settings.showFirst || "random";
+  if (showFirst === "front" || showFirst === "back") return showFirst;
+  return Math.random() < 0.5 ? "front" : "back";
 }
 
 function renderStudyCardEditor(card) {
@@ -753,6 +774,7 @@ async function openStudyWorkspace(slug, name) {
     const freshCards = incoming.filter((card) => !dueSet.has(card.id));
     studyCards = [...dueCards, ...freshCards];
     studyRevealed = false;
+    studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
@@ -783,6 +805,7 @@ async function gradeStudyCard(quality) {
   studyCards.shift();
   await refreshStudyQueue();
   studyRevealed = false;
+  studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
   studyAudioKey = "";
   renderStudyCard();
   attachStudyAudioButtons();
@@ -1232,6 +1255,7 @@ studyCard.addEventListener("click", async (event) => {
     attachStudyAudioButtons();
     return;
   }
+  if (event.target.closest("[data-study-answer-form]")) return;
   const audioButton = event.target.closest("[data-study-audio]");
   if (audioButton) {
     event.stopPropagation();
@@ -1249,6 +1273,16 @@ studyCard.addEventListener("click", async (event) => {
   if (grade) {
     try { await gradeStudyCard(Number(grade.dataset.studyQuality)); } catch (error) { showToast(error.message); }
   }
+});
+
+studyCard.addEventListener("submit", (event) => {
+  const answerForm = event.target.closest("[data-study-answer-form]");
+  if (!answerForm) return;
+  event.preventDefault();
+  studyRevealed = true;
+  renderStudyCard();
+  attachStudyAudioButtons();
+  maybePlayStudyAudio(studyCards[0], studyDirection === "front" ? "back" : "front");
 });
 
 studyCard.addEventListener("submit", async (event) => {

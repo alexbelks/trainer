@@ -125,6 +125,10 @@ select:focus { border-color: #6750a4; box-shadow: 0 0 0 3px #6750a426; }
 .study-debug { margin: -10px 0 4px; color: #806da4; font-size: .78rem; font-variant-numeric: tabular-nums; }
 .study-card-face { min-height: 160px; padding: 18px 4px; cursor: pointer; }
 .study-card-face .card-face-text { font-size: clamp(1.5rem, 5vw, 2.4rem); }
+.study-answer-form { display: grid; gap: 8px; max-width: 520px; margin-top: 24px; cursor: default; }
+.study-answer-form label { color: #5d4c82; font-weight: 700; font-size: .95rem; }
+.study-answer-form input { width: 100%; box-sizing: border-box; }
+.study-answer-form button { justify-self: start; }
 .study-card-answer { margin-top: 18px; padding-top: 18px; border-top: 1px solid #eee8fa; }
 .study-card-answer[hidden] { display: none; }
 .study-grades { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 22px; }
