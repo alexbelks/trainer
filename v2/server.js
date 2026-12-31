@@ -303,11 +303,8 @@ async function readBody(request) {
   return Buffer.concat(chunks);
 }
 
-async function storeBuffer(filePath, data, mediaType = null) {
+async function storeBuffer(filePath, data, mediaType = null, precondition = null) {
   const hash = crypto.createHash("sha256").update(data).digest("hex");
-  const previousFile = database
-    .prepare("SELECT blob_hash FROM files WHERE path = ?")
-    .get(filePath);
   const destination = blobPath(hash);
   await fsp.mkdir(path.dirname(destination), { recursive: true });
   const existed = fs.existsSync(destination);
@@ -318,6 +315,18 @@ async function storeBuffer(filePath, data, mediaType = null) {
     await fsp.rename(temporary, destination);
   }
 
+  // Check immediately before the synchronous database updates, after all awaits.
+  const previousFile = database
+    .prepare("SELECT blob_hash FROM files WHERE path = ?")
+    .get(filePath);
+  if (precondition && (
+    (precondition.ifNoneMatch === "*" && previousFile)
+    || (precondition.ifMatch && (!previousFile || precondition.ifMatch !== `"${previousFile.blob_hash}"`))
+  )) {
+    const error = new Error("File changed; reload before saving");
+    error.statusCode = 412;
+    throw error;
+  }
   const timestamp = now();
   database.prepare(`
     INSERT INTO blobs(hash, size_bytes, media_type, created_at, verified_at)
@@ -357,6 +366,7 @@ async function storeBuffer(filePath, data, mediaType = null) {
 
 async function putFile(filePath, request, response) {
   let data = await readBody(request);
+  const obsoleteAudio = [];
   const cardMatch = filePath.match(/^\/trainer\/decks\/([A-Za-z0-9][A-Za-z0-9_-]{0,80})\/cards\/([^/]+)\.json$/);
   if (cardMatch && String(request.headers["content-type"] || "").includes("application/json")) {
     try {
@@ -366,7 +376,7 @@ async function putFile(filePath, request, response) {
         for (const side of ["front", "back"]) {
           if (Object.prototype.hasOwnProperty.call(next, side) && String(next[side]) !== String(previous[side] || "")) {
             const audioField = `audio${side[0].toUpperCase()}${side.slice(1)}`;
-            if (previous[audioField]) deleteStoredFile(previous[audioField]);
+            if (previous[audioField]) obsoleteAudio.push(previous[audioField]);
             delete next[audioField];
             delete next[`${audioField}SourceHash`];
           }
@@ -377,10 +387,16 @@ async function putFile(filePath, request, response) {
       // Keep the original payload; storeBuffer will preserve existing behavior for invalid JSON.
     }
   }
-  sendJson(response, 201, await storeBuffer(filePath, data, request.headers["content-type"] || null));
+  const saved = await storeBuffer(filePath, data, request.headers["content-type"] || null, {
+    ifMatch: request.headers["if-match"],
+    ifNoneMatch: request.headers["if-none-match"],
+  });
+  for (const audioPath of obsoleteAudio) deleteStoredFile(audioPath);
+  sendJson(response, 201, saved);
 }
 
 function getFile(filePath, response, headOnly = false) {
+  response.setHeader("X-Trainer-Conditional-Write", "1");
   const file = database.prepare("SELECT * FROM files WHERE path = ?").get(filePath);
   const hash = file?.blob_hash;
   const record = hash ? database.prepare("SELECT * FROM blobs WHERE hash = ?").get(hash) : null;

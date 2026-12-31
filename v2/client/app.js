@@ -38,6 +38,8 @@ let studyRevealed = false;
 let studyDirection = "front";
 let studyAnswerStartedAt = 0;
 let studyAnswerSubmitting = false;
+let studyGradeInProgress = false;
+let studySession = 0;
 let studyAudioKey = "";
 let studySettings = null;
 let visibleCards = [];
@@ -74,7 +76,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=60").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=62").catch(() => {}));
 }
 
 function showModal() {
@@ -394,7 +396,7 @@ function cardFormTemplate(index) {
           <option value="deck" selected>Как в колоде</option><option value="random">Оба варианта случайно</option><option value="front">Лицевую сторону</option><option value="back">Обратную сторону</option>
         </select></label>
         <label>Способ ответа<select name="answerMode">
-          <option value="deck" selected>Как в колоде</option><option value="front-for-back">Вводить при показе лицевой стороны</option><option value="back-for-front">Вводить при показе обратной стороны</option><option value="both">Вводить в обоих направлениях</option>
+          <option value="deck" selected>Как в колоде</option><option value="front-for-back">Вводить при показе лицевой стороны</option><option value="back-for-front">Вводить при показе обратной стороны</option><option value="both">Вводить в обоих направлениях</option><option value="none">Не вводить ответ</option>
         </select></label>
       </div>
       <label class="toggle-row"><input name="srsEnabled" type="checkbox" checked> Использовать интервальные повторения</label>
@@ -488,7 +490,7 @@ function cardEditTemplate(card) {
         <option value="deck" ${!card.showFirst || card.showFirst === "deck" ? "selected" : ""}>Как в колоде</option><option value="random" ${card.showFirst === "random" ? "selected" : ""}>Оба варианта случайно</option><option value="front" ${card.showFirst === "front" ? "selected" : ""}>Лицевую сторону</option><option value="back" ${card.showFirst === "back" ? "selected" : ""}>Обратную сторону</option>
       </select></label>
       <label>Способ ответа<select name="answerMode">
-        <option value="deck" ${!card.answerMode || card.answerMode === "deck" ? "selected" : ""}>Как в колоде</option><option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить при показе лицевой стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить при показе обратной стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Вводить в обоих направлениях</option>
+        <option value="deck" ${!card.answerMode || card.answerMode === "deck" ? "selected" : ""}>Как в колоде</option><option value="front-for-back" ${card.answerMode === "front-for-back" ? "selected" : ""}>Вводить при показе лицевой стороны</option><option value="back-for-front" ${card.answerMode === "back-for-front" ? "selected" : ""}>Вводить при показе обратной стороны</option><option value="both" ${card.answerMode === "both" ? "selected" : ""}>Вводить в обоих направлениях</option><option value="none" ${card.answerMode === "none" ? "selected" : ""}>Не вводить ответ</option>
       </select></label>
     </div>
     <label class="toggle-row"><input name="srsEnabled" type="checkbox" ${card.srsEnabled !== false ? "checked" : ""}> Использовать интервальные повторения</label>
@@ -561,14 +563,17 @@ function studyStatePath(slug) {
 }
 
 async function loadRemoteStudyState(slug) {
-  try {
-    const response = await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`);
-    if (!response.ok) return {};
-    const value = await response.json().catch(() => ({}));
-    return value && typeof value.cardStates === "object" ? value.cardStates : {};
-  } catch {
-    return {};
+  const response = await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`, { cache: "no-store" });
+  const conditional = response.headers.get("X-Trainer-Conditional-Write") === "1";
+  if (response.status === 404) return { cardStates: {}, etag: null, conditional };
+  if (!response.ok) throw new Error(`Не удалось загрузить статистику (HTTP ${response.status})`);
+  const value = await response.json();
+  if (!value || !value.cardStates || typeof value.cardStates !== "object" || Array.isArray(value.cardStates)) {
+    throw new Error("Файл статистики повреждён");
   }
+  const etag = response.headers.get("ETag");
+  if (!etag) throw new Error("Сервер не вернул версию файла статистики");
+  return { cardStates: value.cardStates, etag, conditional };
 }
 
 function mergeStudyStates(localStates, remoteStates) {
@@ -583,11 +588,27 @@ function mergeStudyStates(localStates, remoteStates) {
 }
 
 async function saveRemoteStudyState(slug, cardStates) {
-  await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cardStates, updatedAt: Date.now() }),
-  });
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const remote = await loadRemoteStudyState(slug);
+    if (!remote.conditional) throw new Error("Сервер необходимо обновить для сохранения статистики");
+    const local = await TrainerSyncState.get(slug);
+    const merged = mergeStudyStates(mergeStudyStates(local.cardStates || {}, remote.cardStates), cardStates);
+    if (JSON.stringify(merged) === JSON.stringify(remote.cardStates)) {
+      await TrainerSyncState.set(slug, { cardStates: merged });
+      return merged;
+    }
+    const headers = { "Content-Type": "application/json" };
+    if (remote.etag) headers["If-Match"] = remote.etag;
+    else headers["If-None-Match"] = "*";
+    const response = await fetch(`/api/v2/files?path=${encodeURIComponent(studyStatePath(slug))}`, {
+      method: "PUT", headers, body: JSON.stringify({ cardStates: merged, updatedAt: Date.now() }),
+    });
+    if (response.status === 412) continue;
+    if (!response.ok) throw new Error(`Не удалось сохранить статистику (HTTP ${response.status})`);
+    await TrainerSyncState.set(slug, { cardStates: merged });
+    return merged;
+  }
+  throw new Error("Статистика изменяется на другом устройстве; повторите синхронизацию");
 }
 
 function buildStudyQueue(cards, states) {
@@ -709,7 +730,7 @@ function effectiveStudyAnswerMode(card) {
   // Старый режим `none` больше не используется в v2: режим ввода по умолчанию
   // должен оставаться доступным для лицевой стороны.
   if (raw === "cards") return "none";
-  if (raw === "none") return "front-for-back";
+  if (raw === "none") return "none";
   return "front-for-back";
 }
 
@@ -834,6 +855,7 @@ function attachStudyAudioButtons() {
 }
 
 async function openStudyWorkspace(slug, name) {
+  studySession += 1;
   currentDeckSlug = slug;
   currentDeckName = name || slug;
   studyTitle.textContent = currentDeckName;
@@ -843,11 +865,19 @@ async function openStudyWorkspace(slug, name) {
   studyWorkspace.hidden = false;
   studyCard.innerHTML = `<div class="study-empty">Загрузка карточек…</div>`;
   try {
-    const [localState, settings, remoteStates] = await Promise.all([
-      TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug), loadRemoteStudyState(slug),
+    const [localState, settings, remote] = await Promise.all([
+      TrainerSyncState.get(slug), loadDeckSettingsForStudy(slug),
+      loadRemoteStudyState(slug).catch((error) => { showToast(`Статистика хранится локально: ${error.message}`); return null; }),
     ]);
-    studyStates = mergeStudyStates(localState.cardStates || {}, remoteStates);
+    studyStates = mergeStudyStates(localState.cardStates || {}, remote?.cardStates || {});
     await TrainerSyncState.set(slug, { cardStates: studyStates });
+    if (remote && Object.keys(studyStates).length) {
+      try {
+        studyStates = await saveRemoteStudyState(slug, studyStates);
+      } catch (error) {
+        showToast(`Статистика хранится локально: ${error.message}`);
+      }
+    }
     studySettings = settings;
     const now = Date.now();
     const dueIds = Object.entries(studyStates)
@@ -887,6 +917,7 @@ async function openStudyWorkspace(slug, name) {
 }
 
 function closeStudyWorkspace() {
+  studySession += 1;
   studyWorkspace.hidden = true;
   deckList.hidden = false;
   document.querySelector(".topbar").hidden = false;
@@ -895,26 +926,39 @@ function closeStudyWorkspace() {
 
 async function gradeStudyCard(quality) {
   const card = studyCards[0];
-  if (!card) return;
-  const settings = studySettings;
-  const now = Date.now();
-  const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
-  const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
-    shiftC: settings.shiftC,
-  });
-  studyStates[card.id] = result.newState;
-  await TrainerSyncState.set(currentDeckSlug, { cardStates: studyStates });
-  saveRemoteStudyState(currentDeckSlug, studyStates).catch(() => {});
-  studyCards.shift();
-  await refreshStudyQueue();
-  studyRevealed = false;
-  studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
-  studyAnswerStartedAt = Date.now();
-  studyAnswerSubmitting = false;
-  studyAudioKey = "";
-  renderStudyCard();
-  attachStudyAudioButtons();
-  maybePlayStudyAudio(studyCards[0], "front");
+  if (!card || studyGradeInProgress) return;
+  studyGradeInProgress = true;
+  const session = studySession;
+  const slug = currentDeckSlug;
+  try {
+    const settings = studySettings;
+    const now = Date.now();
+    const initial = studyStates[card.id] || { ...SRS.defaultState(now), d: 1 };
+    const result = SRS.applyAnswer(initial, quality, settings, Math.log(Math.max(0.1, settings.k)), now, {
+      shiftC: settings.shiftC,
+    });
+    studyStates[card.id] = result.newState;
+    await TrainerSyncState.set(slug, { cardStates: studyStates });
+    try {
+      const synced = await saveRemoteStudyState(slug, studyStates);
+      if (studySession === session) studyStates = synced;
+    } catch (error) {
+      showToast(`Статистика хранится локально: ${error.message}`);
+    }
+    if (studySession !== session) return;
+    studyCards.shift();
+    await refreshStudyQueue();
+    studyRevealed = false;
+    studyDirection = studyCards[0] ? chooseStudyDirection(studyCards[0]) : "front";
+    studyAnswerStartedAt = Date.now();
+    studyAnswerSubmitting = false;
+    studyAudioKey = "";
+    renderStudyCard();
+    attachStudyAudioButtons();
+    maybePlayStudyAudio(studyCards[0], "front");
+  } finally {
+    studyGradeInProgress = false;
+  }
 }
 
 function openCardContextMenu(cardId, x, y) {
