@@ -76,7 +76,7 @@ function valueFromNormalizedLog(value, min, max) {
 }
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=62").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js?v=63").catch(() => {}));
 }
 
 function showModal() {
@@ -695,7 +695,7 @@ function renderStudyCard() {
   const promptText = card[promptSide] || "";
   const answerText = card[answerSide] || "";
   const answerLabel = answerSide === "back" ? "Обратная сторона" : "Лицевая сторона";
-  const answerPrompt = answerSide === "back" ? "Введите английское слово" : "Введите ответ";
+  const answerPrompt = answerSide === "back" ? "Введите обратную сторону" : "Введите лицевую сторону";
   const inputAllowed = !studyRevealed && (
     (answerMode === "front-for-back" && promptSide === "front")
     || (answerMode === "back-for-front" && promptSide === "back")
@@ -724,22 +724,20 @@ function renderStudyCard() {
 
 function effectiveStudyAnswerMode(card) {
   const settings = studySettings || DEFAULT_DECK_SETTINGS;
-  const raw = card.answerMode || settings.answerMode || "front-for-back";
+  const raw = (card.answerMode && card.answerMode !== "deck" ? card.answerMode : settings.answerMode) || "front-for-back";
   if (["back-for-front", "back", "back-only", "reverse", "back-only-input"].includes(raw)) return "back-for-front";
   if (["both", "random", "always-input"].includes(raw)) return "both";
-  // Старый режим `none` больше не используется в v2: режим ввода по умолчанию
-  // должен оставаться доступным для лицевой стороны.
-  if (raw === "cards") return "none";
-  if (raw === "none") return "none";
+  if (raw === "cards" || raw === "none") return "none";
   return "front-for-back";
 }
 
-function chooseStudyDirection(card) {
+function effectiveShowFirst(card) {
   const settings = studySettings || DEFAULT_DECK_SETTINGS;
-  const mode = effectiveStudyAnswerMode(card);
-  if (mode === "front-for-back") return "front";
-  if (mode === "back-for-front") return "back";
-  const showFirst = card.showFirst || settings.showFirst || "random";
+  return (card.showFirst && card.showFirst !== "deck" ? card.showFirst : settings.showFirst) || "random";
+}
+
+function chooseStudyDirection(card) {
+  const showFirst = effectiveShowFirst(card);
   if (showFirst === "front" || showFirst === "back") return showFirst;
   return Math.random() < 0.5 ? "front" : "back";
 }
@@ -829,8 +827,13 @@ async function saveStudyCardEdit(formElement) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
-  studyCards[0] = { ...current, ...updated, path };
-  visibleCards = visibleCards.map((item) => item.id === cardId ? { ...item, ...updated, path } : item);
+  const directionChanged = effectiveShowFirst(current) !== effectiveShowFirst(updated);
+  studyCards[0] = { ...updated, path };
+  visibleCards = visibleCards.map((item) => item.id === cardId ? { ...updated, path } : item);
+  if (directionChanged) {
+    studyDirection = chooseStudyDirection(updated);
+    studyRevealed = false;
+  }
   studyAudioKey = "";
   renderStudyCard();
   attachStudyAudioButtons();
@@ -840,9 +843,10 @@ async function saveStudyCardEdit(formElement) {
 function attachStudyAudioButtons() {
   const card = studyCards[0];
   if (!card) return;
-  const frontLabel = studyCard.querySelector(".study-card-face .card-face-label");
-  const backLabel = studyCard.querySelector(".study-card-answer .card-face-label");
-  [[frontLabel, "front"], [backLabel, "back"]].forEach(([label, side]) => {
+  const promptLabel = studyCard.querySelector(".study-card-face .card-face-label");
+  const answerLabel = studyCard.querySelector(".study-card-answer .card-face-label");
+  const answerSide = studyDirection === "front" ? "back" : "front";
+  [[promptLabel, studyDirection], [answerLabel, answerSide]].forEach(([label, side]) => {
     if (!label || label.querySelector(`[data-study-audio="${side}"]`)) return;
     const button = document.createElement("button");
     button.type = "button";
@@ -910,7 +914,7 @@ async function openStudyWorkspace(slug, name) {
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
-    maybePlayStudyAudio(studyCards[0], "front");
+    maybePlayStudyAudio(studyCards[0], studyDirection);
   } catch (error) {
     studyCard.innerHTML = `<div class="study-empty">${escapeHtml(error.message)}</div>`;
   }
@@ -955,7 +959,7 @@ async function gradeStudyCard(quality) {
     studyAudioKey = "";
     renderStudyCard();
     attachStudyAudioButtons();
-    maybePlayStudyAudio(studyCards[0], "front");
+    maybePlayStudyAudio(studyCards[0], studyDirection);
   } finally {
     studyGradeInProgress = false;
   }
@@ -1380,7 +1384,7 @@ cardList.addEventListener("submit", async (event) => {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Не удалось сохранить карточку");
-  const updated = { ...current, ...updatedFields };
+  const updated = { ...updatedFields, path };
   if (updated.front !== current.front) delete updated.audioFront;
   if (updated.back !== current.back) delete updated.audioBack;
   visibleCards = visibleCards.map((item) => item.id === cardId ? updated : item);
@@ -1415,7 +1419,7 @@ studyCard.addEventListener("click", async (event) => {
     studyRevealed = true;
     renderStudyCard();
     attachStudyAudioButtons();
-    maybePlayStudyAudio(studyCards[0], "back");
+    maybePlayStudyAudio(studyCards[0], studyDirection === "front" ? "back" : "front");
     return;
   }
   const grade = event.target.closest("[data-study-quality]");
